@@ -276,7 +276,7 @@
           <div style="border-top:1px solid #27272a;margin-top:14px;padding-top:12px;">
             <strong style="font-size:12px;color:#fff;">🧭 Plan estructurado de montaje</strong>
             <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Ordena escenas, guion e imágenes elegidas en un plan exportable. La duración se estima a 145 palabras/minuto; aún no es sincronización con el audio real.</p>
-            <button type="button" class="btn-main" style="margin-top:8px;" onclick="generarPlanMontaje()">GENERAR PLAN DE MONTAJE</button>
+            <button type="button" class="btn-main" style="margin-top:8px;" id="btn-generar-plan-montaje" onclick="window.koffiEjecutarPlanMontajeDesdeBoton()">GENERAR PLAN DE MONTAJE</button>
             <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="descargarPlanMontaje()" id="montage-plan-download" disabled>EXPORTAR PLAN JSON</button>
             <div id="montage-plan-output" style="margin-top:10px;" aria-live="polite"><p style="font-size:11px;color:#71717a;">El plan aparecerá aquí cuando lo generes.</p></div>
           </div>
@@ -1179,7 +1179,7 @@
       }
     }
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+      window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(registration => registration.update()).catch(error => console.warn('Koffi: no se pudo comprobar actualización de la aplicación.', error)); });
     }
 
     // ===== AYUDAS =====
@@ -2736,8 +2736,26 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
     }
 
-    // El botón usa onclick inline; publicar la función en window para que sea invocable desde la interfaz.
+    // Exponer la función y añadir una envoltura visible para que el clic nunca falle en silencio.
     window.generarPlanMontaje = generarPlanMontaje;
+    window.koffiEjecutarPlanMontajeDesdeBoton = async function () {
+      const output = document.getElementById('montage-plan-output');
+      const button = document.getElementById('btn-generar-plan-montaje');
+      if (!output) {
+        alert('Koffi no encontró el área del plan de montaje. Recarga la pestaña e inténtalo de nuevo.');
+        return;
+      }
+      output.textContent = 'El botón respondió. Koffi está iniciando la generación del plan…';
+      if (button) { button.disabled = true; button.textContent = '⏳ PREPARANDO PLAN…'; }
+      try {
+        await generarPlanMontaje();
+      } catch (error) {
+        console.error('Koffi: error al iniciar el plan de montaje.', error);
+        output.textContent = 'No se pudo iniciar el plan: ' + (error && error.message ? error.message : String(error));
+      } finally {
+        if (button) { button.disabled = false; button.textContent = 'GENERAR PLAN DE MONTAJE'; }
+      }
+    };
 
     function descargarPlanMontaje() {
       if (!koffiMontagePlan) return;
