@@ -2736,6 +2736,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
     }
 
+    // El botón usa onclick inline; publicar la función en window para que sea invocable desde la interfaz.
+    window.generarPlanMontaje = generarPlanMontaje;
+
     function descargarPlanMontaje() {
       if (!koffiMontagePlan) return;
       const blob = new Blob([JSON.stringify(koffiMontagePlan, null, 2)], { type: 'application/json;charset=utf-8' });
