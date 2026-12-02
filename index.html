@@ -1606,7 +1606,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
 
     // Reconcilia checkpoints guardados con el guion, escenas y recursos que realmente se recuperaron.
     // Solo cambia estados locales del proyecto; no genera, borra ni reemplaza imágenes.
-    async function coreReconciliarEtapasProduccion(projectId) {
+    async async function coreReconciliarEtapasProduccion(projectId) {
       if (!coreStore || !projectId || coreActiveProjectId !== projectId || coreRestoring) return false;
       const project = coreStore.get(projectId);
       if (!project) return false;
@@ -1622,15 +1622,23 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const scenes = Array.isArray(project.scenes?.items) ? project.scenes.items : [];
       const scenesState = !scenes.length ? 'pending' :
         (scenes.some(scene => scene.status === 'stale' || scene.sourceScriptRevision !== project.sourceRevision) ? 'stale' : 'completed');
-      let selected = 0, available = 0;
+      let selected = 0, available = 0, assets = [];
+      try {
+        // Rebuild the common registry from the original IndexedDB stores first.
+        // This is read-only for image blobs; it does not delete or regenerate them.
+        await sincronizarRegistroRecursosProduccion(projectId);
+        assets = await listarRecursosProduccion(projectId);
+      } catch (error) {
+        console.warn('Koffi: no se pudo consultar el almacenamiento persistente de imágenes.', error);
+      }
       scenes.forEach(scene => {
         if (!['batch', 'scene-test'].includes(scene.selectedVisualSource)) return;
         selected++;
         const sceneId = String(scene.sceneId || '');
-        const card = scene.selectedVisualSource === 'batch'
-          ? Array.from(document.querySelectorAll('[data-batch-scene-id]')).find(card => card.dataset.batchSceneId === sceneId)
-          : Array.from(document.querySelectorAll('[data-scene-test-id]')).find(card => card.dataset.sceneTestId === sceneId);
-        if (card && card.querySelector('img')) available++;
+        const expectedType = scene.selectedVisualSource === 'batch' ? 'scene-image' : 'scene-test-image';
+        const found = assets.some(asset => String(asset.sceneId || '') === sceneId &&
+          asset.type === expectedType && asset.status === 'ready' && Number(asset.size || 0) > 0);
+        if (found) available++;
       });
       const visualsState = !selected ? 'pending' :
         (selected === scenes.length && available === scenes.length ? 'completed' : 'needs_review');
@@ -1645,7 +1653,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           p.stages.visuals.status = visualsState;
           p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), reconciledAt: new Date().toISOString(), source: 'persisted-project' };
           p.stages.scenes.lastRun = { ...(p.stages.scenes.lastRun || {}), reconciledAt: new Date().toISOString(), sceneCount: scenes.length };
-          p.stages.visuals.lastRun = { ...(p.stages.visuals.lastRun || {}), reconciledAt: new Date().toISOString(), selected: selected, available: available };
+          p.stages.visuals.lastRun = { ...(p.stages.visuals.lastRun || {}), reconciledAt: new Date().toISOString(), selected: selected, available: available, source: 'indexeddb-registry' };
         });
         coreRenderSelector();
         return true;
