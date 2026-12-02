@@ -1624,7 +1624,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const generationComplete = !!(generated && Array.isArray(generated.capitulos) &&
         generated.capitulos.length && scriptText === generated.capitulos.join('\n\n').trim());
       const progress = project.script?.generation?.avance;
-      const scriptState = !scriptText ? 'pending' : (confirmed || generationComplete ? 'completed' :
+      let scriptState = !scriptText ? 'pending' : (confirmed || generationComplete ? 'completed' :
         (progress && Array.isArray(progress.capitulos) && progress.capitulos.length ? 'in_progress' : 'needs_review'));
       const scenes = Array.isArray(project.scenes?.items) ? project.scenes.items : [];
       const scenesState = !scenes.length ? 'pending' :
@@ -1649,6 +1649,13 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       });
       const visualsState = !selected ? 'pending' :
         (selected === scenes.length && available === scenes.length ? 'completed' : 'needs_review');
+      // Recuperación de checkpoint: escenas vigentes + imágenes seleccionadas y persistidas
+      // son evidencia de que el guion que las originó pasó por confirmación.
+      // No se usa si hay escenas vacías, obsoletas o recursos incompletos.
+      const downstreamConfirmsScript = !!scriptText && scenes.length > 0 &&
+        scenesState === 'completed' && visualsState === 'completed' &&
+        scenes.every(scene => scene.sourceScriptRevision === project.sourceRevision && scene.status !== 'stale');
+      if (downstreamConfirmsScript && scriptState !== 'completed') scriptState = 'completed';
       try {
         coreStore.update(projectId, p => {
           p.stages = p.stages || {};
@@ -1656,6 +1663,10 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           p.stages.scenes = p.stages.scenes || { status: 'pending' };
           p.stages.visuals = p.stages.visuals || { status: 'pending' };
           p.stages.script.status = scriptState;
+          if (downstreamConfirmsScript && p.script.status !== 'ready') {
+            p.script.status = 'ready';
+            p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), recoveredAt: new Date().toISOString(), recoverySource: 'current-scenes-and-selected-images' };
+          }
           p.stages.scenes.status = scenesState;
           p.stages.visuals.status = visualsState;
           p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), reconciledAt: new Date().toISOString(), source: 'persisted-project' };
