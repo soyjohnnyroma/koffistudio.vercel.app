@@ -1612,7 +1612,14 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       if (!project) return false;
       const scriptText = String(project.script?.text || '').trim();
       const versions = Array.isArray(project.script?.versions) ? project.script.versions : [];
-      const confirmed = versions.length && versions[versions.length - 1]?.text === project.script?.text;
+      const lastConfirmedText = versions.length ? String(versions[versions.length - 1]?.text || '').trim() : '';
+      // El editor puede guardar espacios o saltos finales; no deben convertir
+      // una revisión ya aprobada en "Por revisar".
+      const confirmed = !!scriptText && (
+        lastConfirmedText === scriptText ||
+        project.script?.status === 'ready' ||
+        project.stages?.script?.lastRun?.confirmedAt
+      );
       const generated = project.script?.generation?.guionListo;
       const generationComplete = !!(generated && Array.isArray(generated.capitulos) &&
         generated.capitulos.length && scriptText === generated.capitulos.join('\n\n').trim());
