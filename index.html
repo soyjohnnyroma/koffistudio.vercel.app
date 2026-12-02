@@ -2724,11 +2724,56 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           missingVisualCount: missing,
           scenes: planScenes
         };
-        const pre = document.createElement('pre');
-        pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:#09090b;border:1px solid #27272a;border-radius:6px;padding:10px;font-size:10px;color:#d4d4d8;';
-        pre.textContent = JSON.stringify(koffiMontagePlan, null, 2);
-        output.replaceChildren(pre);
-        if (exportBtn) exportBtn.disabled = false;
+        // Resultado principal legible para la persona; el JSON queda como exportación técnica.
+        const panel = document.createElement('div');
+        panel.style.cssText = 'display:grid;gap:10px;color:#e4e4e7;';
+        const intro = document.createElement('div');
+        intro.style.cssText = 'padding:12px;background:#18181b;border:1px solid #3f3f46;border-radius:8px;';
+        const heading = document.createElement('strong');
+        heading.textContent = 'GUÍA DE MONTAJE POR ESCENAS';
+        heading.style.cssText = 'display:block;font-size:13px;color:#fff;margin-bottom:6px;';
+        const summaryText = document.createElement('p');
+        summaryText.style.cssText = 'font-size:11px;line-height:1.6;color:#d4d4d8;';
+        summaryText.textContent = planScenes.length + ' escenas · duración estimada del guion: ' + Math.floor(totalSeconds / 60) + ' min ' + (totalSeconds % 60) + ' s. Esta guía organiza qué colocar en el editor; no genera ni renderiza el video.';
+        const audioNote = document.createElement('p');
+        audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
+        audioNote.textContent = 'Locución: todavía no está vinculada. Los tiempos son estimaciones por texto, no marcas de tiempo del audio.';
+        intro.append(heading, summaryText, audioNote);
+        panel.appendChild(intro);
+        planScenes.forEach((scene, index) => {
+          const card = document.createElement('section');
+          card.style.cssText = 'padding:12px;background:#09090b;border:1px solid #27272a;border-radius:8px;display:grid;gap:7px;';
+          const title = document.createElement('strong');
+          title.style.cssText = 'font-size:12px;color:#fff;';
+          title.textContent = 'ESCENA ' + (index + 1) + (scene.estimatedVoiceDurationSeconds != null ? ' · aprox. ' + scene.estimatedVoiceDurationSeconds + ' s' : '');
+          const visualStatus = document.createElement('p');
+          visualStatus.style.cssText = 'font-size:10px;color:' + (scene.selectedVisual.availableInThisBrowser ? '#86efac' : '#fbbf24') + ';';
+          visualStatus.textContent = scene.selectedVisual.availableInThisBrowser
+            ? 'Imagen elegida: disponible en este dispositivo (' + (scene.selectedVisual.source === 'batch' ? 'lote' : 'prueba de escena') + ')'
+            : 'Imagen elegida: no se encontró el archivo en este dispositivo; revisar antes del montaje';
+          card.append(title, visualStatus);
+          const addText = (label, value) => {
+            const wrap = document.createElement('div');
+            const lbl = document.createElement('strong');
+            lbl.style.cssText = 'display:block;font-size:10px;color:#a1a1aa;margin-bottom:3px;';
+            lbl.textContent = label;
+            const body = document.createElement('p');
+            body.style.cssText = 'font-size:11px;line-height:1.55;color:#e4e4e7;white-space:pre-wrap;overflow-wrap:anywhere;';
+            body.textContent = value || 'No disponible en los datos de esta escena.';
+            wrap.append(lbl, body);
+            card.appendChild(wrap);
+          };
+          addText('TEXTO / FRAGMENTO DE LOCUCIÓN', scene.scriptFragment);
+          addText('QUÉ DEBE MOSTRAR LA IMAGEN', scene.visualDescription);
+          if (scene.visualPrompt) addText('PROMPT VISUAL (REFERENCIA TÉCNICA)', scene.visualPrompt);
+          addText('INDICACIÓN DE EDICIÓN', scene.editingNote);
+          panel.appendChild(card);
+        });
+        output.replaceChildren(panel);
+        if (exportBtn) {
+          exportBtn.disabled = false;
+          exportBtn.textContent = 'EXPORTAR DATOS JSON (OPCIONAL)';
+        }
       } catch (error) {
         output.textContent = 'No se pudo generar el plan: ' + (error.message || 'error desconocido');
         koffiMontagePlan = null;
