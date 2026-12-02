@@ -2937,7 +2937,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const escena = resolverEscenaSeleccionVisual(sceneId, sceneIndex);
       document.querySelectorAll('[data-koffi-select-scene]').forEach(button => {
         const sameScene = (sceneId && button.dataset.koffiSelectScene === sceneId) ||
-          (Number.isInteger(sceneIndex) && Number(button.dataset.koffiSelectSceneIndex) === sceneIndex);
+          (Number.isInteger(sceneIndex) && button.dataset.koffiSelectSceneIndex !== '' && Number(button.dataset.koffiSelectSceneIndex) === sceneIndex);
         if (!sameScene) return;
         if (escena?.sceneId) button.dataset.koffiSelectScene = escena.sceneId;
         const selected = !!escena && escena.selectedVisualSource === button.dataset.koffiSelectSource;
