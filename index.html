@@ -1551,7 +1551,42 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       });
       if (coreActiveProjectId && projects.some(p => p.projectId === coreActiveProjectId)) select.value = coreActiveProjectId;
       const active = coreStore.getActive();
-      if (status) status.textContent = active ? `Revisión ${active.revision} · ${active.status === 'draft' ? 'Borrador' : active.status}` : 'Sin producción activa';
+      if (status) {
+        const stageNames = { script: 'guion', scenes: 'escenas', visuals: 'imágenes', voice: 'voz', editing: 'montaje', delivery: 'entrega' };
+        const currentStage = active?.currentStage || 'script';
+        const stageStatus = active?.stages?.[currentStage]?.status || 'pending';
+        const stageLabel = { pending: 'pendiente', in_progress: 'en curso', needs_user: 'requiere acción', needs_review: 'revisión', completed: 'completada', blocked: 'bloqueada', stale: 'desactualizada' }[stageStatus] || stageStatus;
+        status.textContent = active ? `Rev. ${active.revision} · ${active.status === 'draft' ? 'Borrador' : active.status} · ${stageNames[currentStage] || currentStage}: ${stageLabel}` : 'Sin producción activa';
+      }
+    }
+
+    // Registro de ejecución por etapa: conserva checkpoint y estado en el mismo proyecto.
+    // No ejecuta proveedores ni altera archivos; prepara la recuperación del flujo.
+    function coreActualizarEtapa(stage, status, details = {}) {
+      const validStages = ['script', 'scenes', 'visuals', 'voice', 'editing', 'delivery'];
+      const validStatuses = ['pending', 'in_progress', 'needs_user', 'needs_review', 'completed', 'blocked', 'stale'];
+      if (!validStages.includes(stage) || !validStatuses.includes(status)) return false;
+      if (!coreStore || !coreActiveProjectId || coreRestoring) return false;
+      try {
+        coreStore.update(coreActiveProjectId, project => {
+          project.stages = project.stages || {};
+          project.stages[stage] = project.stages[stage] || { status: 'pending' };
+          project.stages[stage].status = status;
+          project.stages[stage].updatedAt = new Date().toISOString();
+          project.stages[stage].lastRun = {
+            ...(project.stages[stage].lastRun || {}),
+            ...details,
+            status,
+            updatedAt: project.stages[stage].updatedAt
+          };
+          project.currentStage = stage;
+        });
+        coreRenderSelector();
+        return true;
+      } catch (error) {
+        console.warn('Koffi Core: no se pudo guardar el checkpoint de etapa ' + stage, error);
+        return false;
+      }
     }
 
     function coreCreateProject(title) {
@@ -3886,6 +3921,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       loteVisualPendiente = lote;
       loteVisualEnProceso = true;
       const projectId = coreActiveProjectId;
+      coreActualizarEtapa('visuals', 'in_progress', { total: lote.length, completed: 0, failed: 0, projectId });
       for (const item of lote) {
         try { await guardarMetadatosImagenLote(item, projectId); }
         catch (error) {
@@ -3949,6 +3985,15 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           .filter(item => item.estado === 'fallida')
           .map(item => `Escena ${item.indice + 1}: ${item.error || 'Error desconocido'}`);
         pintarEstadoLote(`Lote finalizado. ${completadas} de ${lote.length} imágenes generadas.${fallidas.length ? `\nEscenas con error: ${fallidas.join(', ')}.\n\nDETALLE TÉCNICO:\n${detalleFallos.join('\n')}` : ''}`);
+        const persistidas = lote.filter(item => item.estado === 'completada' && !item.persistError).length;
+        const fallosPersistencia = lote.filter(item => item.estado === 'completada' && item.persistError).length;
+        const etapaVisualCompleta = completadas === lote.length && persistidas === lote.length && fallidas.length === 0;
+        coreActualizarEtapa('visuals', etapaVisualCompleta ? 'completed' : 'blocked', {
+          total: lote.length, completed: completadas, persisted: persistidas,
+          failed: fallidas.length, persistenceFailed: fallosPersistencia,
+          nextStage: etapaVisualCompleta ? 'voice' : 'visuals'
+        });
+        if (etapaVisualCompleta) coreActualizarEtapa('voice', 'needs_user', { reason: 'Las imágenes están guardadas; la locución todavía requiere conexión/proceso externo.' });
       } finally {
         if (loader) loader.style.display = 'none';
         if (boton) { boton.disabled = false; boton.textContent = '🎬 GENERAR TODAS LAS IMÁGENES'; }
