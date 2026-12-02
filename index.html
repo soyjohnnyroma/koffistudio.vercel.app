@@ -2921,13 +2921,27 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return url;
     }
 
-    // La elección visual se guarda en la escena, no en la tarjeta temporal de la galería.
-    function actualizarControlesSeleccionVisual(sceneId) {
-      const escena = escenasGuardadas.find(item => item.sceneId === sceneId);
+    // Resolver por ID y, si el ID de la imagen antigua no coincide, por índice de escena.
+    function resolverEscenaSeleccionVisual(sceneId, sceneIndex) {
+      let escena = sceneId ? escenasGuardadas.find(item => item.sceneId === sceneId) : null;
+      if (!escena && Number.isInteger(sceneIndex) && sceneIndex >= 0) {
+        escena = escenasGuardadas.find((item, index) =>
+          index === sceneIndex || item.order === sceneIndex + 1
+        ) || null;
+      }
+      return escena || null;
+    }
+
+    // La selección es reversible: tocar la misma opción otra vez la desmarca.
+    function actualizarControlesSeleccionVisual(sceneId, sceneIndex) {
+      const escena = resolverEscenaSeleccionVisual(sceneId, sceneIndex);
       document.querySelectorAll('[data-koffi-select-scene]').forEach(button => {
-        if (button.dataset.koffiSelectScene !== sceneId) return;
+        const sameScene = (sceneId && button.dataset.koffiSelectScene === sceneId) ||
+          (Number.isInteger(sceneIndex) && Number(button.dataset.koffiSelectSceneIndex) === sceneIndex);
+        if (!sameScene) return;
+        if (escena?.sceneId) button.dataset.koffiSelectScene = escena.sceneId;
         const selected = !!escena && escena.selectedVisualSource === button.dataset.koffiSelectSource;
-        button.textContent = selected ? '✓ IMAGEN ELEGIDA PARA EL MONTAJE' : 'ELEGIR PARA EL MONTAJE';
+        button.textContent = selected ? '✓ IMAGEN ELEGIDA PARA EL MONTAJE · TOCA PARA QUITAR' : 'ELEGIR PARA EL MONTAJE';
         button.style.background = selected ? '#064e3b' : '#18181b';
         button.style.borderColor = selected ? '#10b981' : '#52525b';
         button.style.color = selected ? '#d1fae5' : '#f4f4f5';
@@ -2937,23 +2951,32 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       });
     }
 
-    function crearControlSeleccionVisual(sceneId, source) {
+    function crearControlSeleccionVisual(sceneId, source, sceneIndex) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.koffiSelectScene = String(sceneId || '');
+      button.dataset.koffiSelectSceneIndex = Number.isInteger(sceneIndex) ? String(sceneIndex) : '';
       button.dataset.koffiSelectSource = source;
       button.style.cssText = 'width:100%;margin-top:9px;padding:10px 8px;border:1px solid #52525b;border-radius:7px;background:#18181b;color:#f4f4f5;font-size:11px;font-weight:700;cursor:pointer;';
       button.addEventListener('click', () => {
-        if (!coreActiveProjectId || !sceneId) return;
-        const escena = escenasGuardadas.find(item => item.sceneId === sceneId);
-        if (!escena) { alert('No se encontró la escena asociada a esta imagen.'); return; }
-        escena.selectedVisualSource = source;
+        if (!coreActiveProjectId) return;
+        const escena = resolverEscenaSeleccionVisual(button.dataset.koffiSelectScene, sceneIndex);
+        if (!escena) {
+          const info = document.getElementById('img-info');
+          if (info) info.textContent = '⚠️ No pude vincular esta imagen con una escena de la producción activa. No cambié la selección.';
+          return;
+        }
+        button.dataset.koffiSelectScene = escena.sceneId;
+        const alreadySelected = escena.selectedVisualSource === source;
+        escena.selectedVisualSource = alreadySelected ? null : source;
         guardarProyecto();
-        actualizarControlesSeleccionVisual(sceneId);
+        actualizarControlesSeleccionVisual(escena.sceneId, sceneIndex);
         const info = document.getElementById('img-info');
-        if (info) info.textContent = '✓ Imagen elegida para el montaje en la escena ' + (escena.order || '');
+        if (info) info.textContent = alreadySelected
+          ? 'Selección quitada de la escena ' + (escena.order || sceneIndex + 1) + '.'
+          : '✓ Imagen elegida para el montaje en la escena ' + (escena.order || sceneIndex + 1);
       });
-      actualizarControlesSeleccionVisual(sceneId);
+      actualizarControlesSeleccionVisual(sceneId, sceneIndex);
       return button;
     }
 
@@ -3009,10 +3032,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         menu.style.display = 'block';
         encabezado.appendChild(menu);
       }
-      const selectorVisual = crearControlSeleccionVisual(registro.sceneId, 'scene-test');
+      const selectorVisual = crearControlSeleccionVisual(registro.sceneId, 'scene-test', registro.sceneIndex);
       tarjeta.append(encabezado, img, estado, selectorVisual);
       galeria.appendChild(tarjeta);
-      actualizarControlesSeleccionVisual(registro.sceneId);
+      actualizarControlesSeleccionVisual(registro.sceneId, registro.sceneIndex);
     }
 
     async function restaurarGaleriaPruebasEscena(projectId) {
@@ -3551,10 +3574,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       repetir.textContent = '↻ Regenerar esta imagen';
       repetir.style.cssText = 'width:100%;margin-top:7px;font-size:11px;';
       repetir.onclick = () => reintentarImagenLote(item.sceneId || item.indice);
-      const selectorVisual = crearControlSeleccionVisual(item.sceneId, 'batch');
+      const selectorVisual = crearControlSeleccionVisual(item.sceneId, 'batch', item.indice);
       tarjeta.append(titulo, menu, img, estado, selectorVisual, repetir);
       galeria.appendChild(tarjeta);
-      actualizarControlesSeleccionVisual(item.sceneId);
+      actualizarControlesSeleccionVisual(item.sceneId, item.indice);
     }
 
     async function generarLoteImagenes() {
