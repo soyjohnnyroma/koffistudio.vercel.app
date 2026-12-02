@@ -261,7 +261,7 @@
           <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Pega aquí el ID de tu voz clonada de A2E. Se guarda solo en este navegador; no es la clave API.</p>
           <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="ID de voz clonada (user_voice_id)" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
           <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API de A2E permanece en el servidor y nunca se escribe aquí.</div>
-          <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR LOCUCIÓN COMPLETA</button>
+          <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR TODOS LOS BLOQUES</button>
           <button class="btn-secondary" id="a2e-resume-btn" type="button" style="margin-top:8px;" onclick="generarLocucionA2E(true)">↻ REANUDAR / REINTENTAR BLOQUES FALLIDOS</button>
           <div id="a2e-progress" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Cuando la API esté configurada, Koffi generará y guardará cada bloque de hasta 900 caracteres.</div>
           <div id="chunks-container" style="margin-top:10px;"></div>
@@ -4395,7 +4395,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const failed = records.filter(r => r.status === 'failed').length;
         a2eMostrarEstado(failed
           ? 'Locución incompleta: ' + completed + '/' + chunks.length + ' bloques. Revisa el error y pulsa REANUDAR.'
-          : '✓ Todos los bloques fueron generados (' + completed + '/' + chunks.length + '). Reproduce o descarga cada fragmento en orden. El proyecto original no se modificó.');
+          : '✓ Todos los bloques fueron generados (' + completed + '/' + chunks.length + '). Los fragmentos están completos y ordenados; descárgalos por separado. El proyecto original no se modificó.');
       } finally {
         if (button) button.disabled = false;
         if (resumeButton) resumeButton.disabled = false;
