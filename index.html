@@ -266,6 +266,14 @@
     <div id="tab-edicion" class="tab-content">
       <div class="panel-box">
         <label class="input-label">Pautas de Edición en CapCut Móvil</label>
+        <div class="card-item" style="border-color:#10b981;">
+          <strong style="color:#10b981;font-size:12px;">🖼️ Imágenes elegidas para el montaje</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi recupera las imágenes que marcaste en la pestaña 3, ordenadas por escena. Desde aquí puedes revisar y descargar cada archivo para usarlo en CapCut. La referencia visual no se incluye.</p>
+          <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="cargarVisualesSeleccionadosMontaje()">↻ CARGAR / ACTUALIZAR SELECCIÓN</button>
+          <div id="montage-selected-visuals" style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px;" aria-live="polite">
+            <p style="font-size:11px;color:#71717a;">Pulsa “Cargar / actualizar selección” para recuperar los archivos elegidos.</p>
+          </div>
+        </div>
         <div class="card-item">
           <strong style="color:#10b981; font-size:12px;">📝 Configuración de Subtítulos Automáticos:</strong>
           <ul style="margin-left:18px; margin-top:6px; font-size:11px; color:#d4d4d8; line-height:1.7;">
@@ -2542,6 +2550,91 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     }
 
     // ===== ACCIONES DE IMAGEN =====
+
+    // ===== VISUALES ELEGIDOS PARA EL MONTAJE =====
+    let koffiMontageAssetUrls = [];
+    async function cargarVisualesSeleccionadosMontaje() {
+      const container = document.getElementById('montage-selected-visuals');
+      if (!container) return;
+      koffiMontageAssetUrls.forEach(url => URL.revokeObjectURL(url));
+      koffiMontageAssetUrls = [];
+      container.innerHTML = '';
+      const projectId = coreActiveProjectId;
+      if (!projectId) { container.textContent = 'No hay una producción activa.'; return; }
+      const seleccionadas = escenasGuardadas.map((escena, index) => ({ escena, index, source: escena.selectedVisualSource }))
+        .filter(item => item.source === 'batch' || item.source === 'scene-test')
+        .sort((a, b) => (Number(a.escena.order) || a.index + 1) - (Number(b.escena.order) || b.index + 1));
+      if (!seleccionadas.length) {
+        container.textContent = 'Todavía no has elegido imágenes para el montaje. Ve a la pestaña 3 y marca una imagen por escena.';
+        return;
+      }
+      const db = await abrirKoffiImageDB();
+      let disponibles = 0;
+      for (const item of seleccionadas) {
+        if (coreActiveProjectId !== projectId) return;
+        const escena = item.escena;
+        const sceneId = String(escena.sceneId || '');
+        const numero = Number(escena.order) || item.index + 1;
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid #333;border-radius:8px;padding:10px;background:#121214;';
+        const title = document.createElement('div');
+        title.textContent = 'Escena ' + numero + ' · ' + (item.source === 'batch' ? 'Imagen de lote' : 'Prueba individual');
+        title.style.cssText = 'font-size:12px;font-weight:700;color:#fff;margin-bottom:7px;';
+        card.appendChild(title);
+        if (!sceneId) {
+          const missing = document.createElement('p');
+          missing.textContent = '⚠️ La escena no tiene un identificador; no se pudo localizar el archivo.';
+          missing.style.cssText = 'font-size:11px;color:#fca5a5;';
+          card.appendChild(missing); container.appendChild(card); continue;
+        }
+        const storeName = item.source === 'batch' ? 'batchImages' : 'sceneTests';
+        const assetKey = projectId + '::' + sceneId;
+        let record = null;
+        try {
+          record = await new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, 'readonly');
+            const request = tx.objectStore(storeName).get(assetKey);
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error || new Error('No se pudo consultar el archivo.'));
+          });
+        } catch (error) {
+          const missing = document.createElement('p');
+          missing.textContent = '⚠️ No se pudo leer el archivo: ' + (error.message || 'error desconocido');
+          missing.style.cssText = 'font-size:11px;color:#fca5a5;';
+          card.appendChild(missing); container.appendChild(card); continue;
+        }
+        if (!record || !record.blob) {
+          const missing = document.createElement('p');
+          missing.textContent = '⚠️ Esta imagen está marcada como elegida, pero el archivo no está disponible en el almacenamiento. No se usó otra imagen en su lugar.';
+          missing.style.cssText = 'font-size:11px;color:#fca5a5;';
+          card.appendChild(missing); container.appendChild(card); continue;
+        }
+        const url = URL.createObjectURL(record.blob);
+        koffiMontageAssetUrls.push(url);
+        const img = document.createElement('img');
+        img.src = url; img.alt = 'Imagen elegida para la escena ' + numero;
+        img.style.cssText = 'display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;border-radius:6px;background:#090909;';
+        const status = document.createElement('p');
+        status.textContent = '✓ Archivo recuperado · listo para descargar e importar en CapCut';
+        status.style.cssText = 'font-size:11px;color:#10b981;margin:7px 0;';
+        const download = document.createElement('button');
+        download.type = 'button'; download.className = 'btn-secondary';
+        download.textContent = '⬇ DESCARGAR ESCENA ' + numero;
+        download.onclick = () => {
+          const link = document.createElement('a');
+          link.href = url; link.download = 'koffi-escena-' + String(numero).padStart(2, '0') + '.png';
+          document.body.appendChild(link); link.click(); link.remove();
+        };
+        card.append(img, status, download); container.appendChild(card); disponibles++;
+      }
+      if (coreActiveProjectId === projectId) {
+        const summary = document.createElement('p');
+        summary.textContent = 'Selección: ' + seleccionadas.length + ' escena(s) · archivos recuperados: ' + disponibles + '.';
+        summary.style.cssText = 'font-size:11px;color:#a1a1aa;margin-top:4px;';
+        container.prepend(summary);
+      }
+    }
+
     async function obtenerBlobImagen(imgId) {
       const img = document.getElementById(imgId);
       if (!img || !img.src) throw new Error('No hay una imagen disponible.');
