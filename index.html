@@ -2758,29 +2758,32 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
 
     function agregarImagenPruebaGuardada(registro, imagen, estadoTexto = '✓ Última prueba guardada') {
       const galeria = document.getElementById('img-test-gallery');
-      if (!galeria) return;
+      if (!galeria || !registro || !registro.sceneId || !imagen) return;
+      const numeroEscena = Number.isInteger(registro.sceneIndex) ? registro.sceneIndex + 1 : 1;
       galeria.querySelectorAll('[data-scene-test-id]').forEach(card => {
-        if (card.dataset.sceneTestId === registro.sceneId) card.remove();
+        if (card.dataset.sceneTestId === String(registro.sceneId)) card.remove();
       });
       const tarjeta = document.createElement('div');
-      tarjeta.dataset.sceneTestId = registro.sceneId;
+      tarjeta.dataset.sceneTestId = String(registro.sceneId);
       tarjeta.style.cssText = 'border:1px solid #333;border-radius:10px;padding:8px;background:#111;';
       const titulo = document.createElement('div');
-      titulo.textContent = `Escena ${(registro.sceneIndex || 0) + 1}`;
+      titulo.textContent = `Escena ${numeroEscena}`;
       titulo.style.cssText = 'font-size:12px;font-weight:700;margin-bottom:6px;color:#fff;';
       const img = document.createElement('img');
-      img.id = `img-prueba-${(registro.sceneIndex || 0) + 1}`;
+      img.id = `img-prueba-${numeroEscena}`;
       img.src = imagen;
-      img.alt = `Última prueba individual guardada para la escena ${(registro.sceneIndex || 0) + 1}`;
+      img.alt = `Última prueba individual guardada para la escena ${numeroEscena}`;
       img.dataset.koffiAssetType = 'scene-test';
-      img.dataset.koffiProjectId = registro.projectId;
-      img.dataset.koffiSceneId = registro.sceneId;
+      img.dataset.koffiProjectId = String(registro.projectId || '');
+      img.dataset.koffiSceneId = String(registro.sceneId);
       img.style.cssText = 'width:100%;height:auto;display:block;border-radius:6px;';
-      crearMenuAccionesImagen(img, `koffi-studio-prueba-escena-${(registro.sceneIndex || 0) + 1}.png`);
+      const menu = crearMenuAccionesImagen(img, `koffi-studio-prueba-escena-${numeroEscena}.png`);
       const estado = document.createElement('div');
-      estado.textContent = estadoTexto;
+      estado.textContent = estadoTexto == null || estadoTexto === 'null' ? '' : String(estadoTexto);
       estado.style.cssText = 'font-size:11px;color:#10b981;margin-top:6px;';
-      tarjeta.append(titulo, img.previousElementSibling, img, estado);
+      tarjeta.append(titulo);
+      if (menu) tarjeta.append(menu);
+      tarjeta.append(img, estado);
       galeria.appendChild(tarjeta);
     }
 
@@ -3173,8 +3176,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
               updatedAt: new Date().toISOString()
             };
             agregarImagenPruebaGuardada(registro, url);
+            // La galería persistente pasa a ser la única representación visible de esta prueba.
+            img.style.display = 'none';
+            if (menu) menu.style.display = 'none';
             img.dataset.koffiAssetType = 'scene-test';
-            inf.textContent = info + '\\n✓ Prueba individual guardada en esta producción. La imagen principal permanece intacta.';
+            const textoInfo = info == null || info === 'null' ? '' : String(info);
+            inf.textContent = (textoInfo ? textoInfo + '\\n' : '') + '✓ Prueba individual guardada en esta producción. La imagen principal permanece intacta.';
           } catch (error) {
             img.dataset.koffiAssetType = 'preview';
             inf.textContent = info + '\\n⚠️ La imagen se generó, pero no se pudo guardar: ' + (error.message || 'Error desconocido');
