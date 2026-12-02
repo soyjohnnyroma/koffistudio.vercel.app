@@ -115,7 +115,7 @@
     <section id="koffi-pipeline-dashboard" aria-live="polite" style="margin:0 0 14px;padding:13px;background:linear-gradient(135deg,#0b0b0d,#111114);border:1px solid #34343a;border-radius:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
         <div><div style="font-size:10px;letter-spacing:.12em;color:#a1a1aa;font-weight:700;">KOFFI CORE · FLUJO DE PRODUCCIÓN</div><div id="koffi-pipeline-summary" style="font-size:13px;font-weight:600;margin-top:3px;">Preparando estado del proyecto…</div></div>
-        <button type="button" class="btn-secondary" style="width:auto;padding:6px 10px;" onclick="coreRenderPipeline()">ACTUALIZAR ESTADO</button>
+        <button type="button" class="btn-secondary" style="width:auto;padding:6px 10px;" onclick="coreReconciliarEtapasProduccion(coreActiveProjectId)">SINCRONIZAR ESTADO</button>
       </div>
       <div id="koffi-pipeline-stages" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;"></div>
       <p style="font-size:10px;color:#71717a;margin-top:9px;">El panel refleja los checkpoints guardados. Las etapas que requieren un proveedor o intervención externa se indicarán como pendientes de acción.</p>
@@ -1813,8 +1813,21 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const project = coreStore.get(coreActiveProjectId);
       const versions = Array.isArray(project?.script?.versions) ? project.script.versions : [];
       const lastVersion = versions[versions.length - 1];
-      if (lastVersion && lastVersion.text === text) { alert('Este guion ya está confirmado en su revisión actual.'); return; }
-      const nextRevision = lastVersion ? (project.sourceRevision || lastVersion.revision || 1) + 1 : (project.sourceRevision || 1);
+      if (lastVersion && lastVersion.text === text) {
+        coreStore.update(coreActiveProjectId, p => {
+          p.script.status = 'ready';
+          p.stages.script.status = 'completed';
+          p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), confirmedAt: new Date().toISOString(), revision: p.sourceRevision };
+        });
+        coreRenderSelector();
+        estadoGuardado('✓ Guion confirmado · escenas y recursos conservados.');
+        alert('El guion ya coincide con la revisión confirmada. No se cambiaron las escenas ni las imágenes.');
+        return;
+      }
+      const changedFromConfirmed = !!lastVersion && lastVersion.text !== text;
+      const nextRevision = changedFromConfirmed
+        ? (project.sourceRevision || lastVersion.revision || 1) + 1
+        : (project.sourceRevision || 1);
       const updated = coreStore.update(coreActiveProjectId, p => {
         p.sourceRevision = nextRevision;
         p.script.text = text;
@@ -1822,9 +1835,15 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         p.script.versions = Array.isArray(p.script.versions) ? p.script.versions : [];
         p.script.versions.push({ revision: nextRevision, text, createdAt: new Date().toISOString() });
         p.script.generation = { avance: avance || null, guionListo: guionListo || null };
-        p.scenes.items = coreEscenasConMetadatos(p.scenes.items || [], p.sourceRevision).map(scene => ({ ...scene, status: 'stale' }));
-        if (p.scenes.items.length) { p.scenes.status = 'stale'; p.stages.scenes.status = 'stale'; }
+        p.scenes.items = coreEscenasConMetadatos(p.scenes.items || [], p.sourceRevision).map(scene =>
+          changedFromConfirmed ? ({ ...scene, status: 'stale' }) : scene);
+        if (p.scenes.items.length) {
+          p.scenes.status = changedFromConfirmed ? 'stale' : (p.scenes.items.some(scene => scene.status === 'stale') ? 'stale' : 'ready');
+          p.stages.scenes.status = p.scenes.status === 'stale' ? 'stale' : 'completed';
+          if (changedFromConfirmed && p.scenes.items.some(scene => scene.selectedVisualSource)) p.stages.visuals.status = 'stale';
+        }
         p.stages.script.status = 'completed';
+        p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), confirmedAt: new Date().toISOString(), revision: nextRevision, changedFromConfirmed };
       });
       // Mantener la memoria y la interfaz sincronizadas con el expediente actualizado.
       escenasGuardadas = coreEscenasConMetadatos(updated.scenes?.items || [], updated.sourceRevision || nextRevision);
