@@ -273,6 +273,13 @@
           <div id="montage-selected-visuals" style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px;" aria-live="polite">
             <p style="font-size:11px;color:#71717a;">Pulsa “Cargar / actualizar selección” para recuperar los archivos elegidos.</p>
           </div>
+          <div style="border-top:1px solid #27272a;margin-top:14px;padding-top:12px;">
+            <strong style="font-size:12px;color:#fff;">🧭 Plan estructurado de montaje</strong>
+            <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Ordena escenas, guion e imágenes elegidas en un plan exportable. La duración se estima a 145 palabras/minuto; aún no es sincronización con el audio real.</p>
+            <button type="button" class="btn-main" style="margin-top:8px;" onclick="generarPlanMontaje()">GENERAR PLAN DE MONTAJE</button>
+            <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="descargarPlanMontaje()" id="montage-plan-download" disabled>EXPORTAR PLAN JSON</button>
+            <div id="montage-plan-output" style="margin-top:10px;" aria-live="polite"><p style="font-size:11px;color:#71717a;">El plan aparecerá aquí cuando lo generes.</p></div>
+          </div>
         </div>
         <div class="card-item">
           <strong style="color:#10b981; font-size:12px;">📝 Configuración de Subtítulos Automáticos:</strong>
@@ -2633,6 +2640,113 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         summary.style.cssText = 'font-size:11px;color:#a1a1aa;margin-top:4px;';
         container.prepend(summary);
       }
+    }
+
+    // ===== PLAN ESTRUCTURADO DE MONTAJE =====
+    let koffiMontagePlan = null;
+
+    async function generarPlanMontaje() {
+      const output = document.getElementById('montage-plan-output');
+      const exportBtn = document.getElementById('montage-plan-download');
+      if (!output) return;
+      const projectId = coreActiveProjectId;
+      if (!projectId) { output.textContent = 'No hay una producción activa.'; return; }
+      const seleccionadas = escenasGuardadas.map((escena, index) => ({ escena, index, source: escena.selectedVisualSource }))
+        .filter(item => item.source === 'batch' || item.source === 'scene-test')
+        .sort((a, b) => (Number(a.escena.order) || a.index + 1) - (Number(b.escena.order) || b.index + 1));
+      if (!seleccionadas.length) {
+        output.textContent = 'No hay imágenes elegidas. Selecciona al menos una imagen en la pestaña 3.';
+        koffiMontagePlan = null;
+        if (exportBtn) exportBtn.disabled = true;
+        return;
+      }
+      output.textContent = 'Preparando el plan y comprobando los archivos elegidos…';
+      try {
+        const db = await abrirKoffiImageDB();
+        const planScenes = [];
+        for (const item of seleccionadas) {
+          if (coreActiveProjectId !== projectId) return;
+          const scene = item.escena;
+          const sceneId = String(scene.sceneId || '');
+          const assetKey = projectId + '::' + sceneId;
+          const storeName = item.source === 'batch' ? 'batchImages' : 'sceneTests';
+          let available = false;
+          if (sceneId) {
+            const record = await new Promise((resolve, reject) => {
+              const tx = db.transaction(storeName, 'readonly');
+              const req = tx.objectStore(storeName).get(assetKey);
+              req.onsuccess = () => resolve(req.result || null);
+              req.onerror = () => reject(req.error || new Error('Error al verificar el archivo'));
+            });
+            available = Boolean(record && record.blob);
+          }
+          const fragment = String(scene.fragmento || '').trim();
+          const words = fragment ? fragment.split(/\s+/).filter(Boolean).length : 0;
+          const seconds = words ? Math.round(words / PALABRAS_POR_MIN * 60) : null;
+          planScenes.push({
+            order: Number(scene.order) || item.index + 1,
+            sceneId: sceneId || null,
+            scriptFragment: fragment,
+            visualDescription: String(scene.descripcion || ''),
+            visualPrompt: String(scene.prompt || scene.legacyPrompt || ''),
+            selectedVisual: {
+              source: item.source,
+              storageStore: storeName,
+              storageKey: sceneId ? assetKey : null,
+              availableInThisBrowser: available
+            },
+            scriptWordCount: words,
+            estimatedVoiceDurationSeconds: seconds,
+            durationBasis: 'Estimación por palabras a ' + PALABRAS_POR_MIN + ' palabras/minuto; no es duración medida del audio.',
+            editingNote: seconds !== null && seconds > 20
+              ? 'La escena supera 20 s estimados; valorar más de un plano para mantener dinamismo.'
+              : 'Revisar ritmo y continuidad durante la edición.'
+          });
+        }
+        if (coreActiveProjectId !== projectId) return;
+        const missing = planScenes.filter(scene => !scene.selectedVisual.availableInThisBrowser).length;
+        const totalSeconds = planScenes.reduce((sum, scene) => sum + (scene.estimatedVoiceDurationSeconds || 0), 0);
+        koffiMontagePlan = {
+          schemaVersion: 'koffi-montage-plan-v1',
+          projectId: projectId,
+          createdAt: new Date().toISOString(),
+          status: missing ? 'partial' : 'ready',
+          voiceTrack: {
+            status: 'not-linked',
+            note: 'Este plan aún no contiene un archivo de voz ni marcas de tiempo reales.'
+          },
+          durationSummary: {
+            estimatedScriptSeconds: totalSeconds,
+            estimatedScriptMinutes: Math.round(totalSeconds / 6) / 10,
+            basis: 'Suma de estimaciones por fragmento a ' + PALABRAS_POR_MIN + ' palabras/minuto.'
+          },
+          sceneCount: planScenes.length,
+          missingVisualCount: missing,
+          scenes: planScenes
+        };
+        const pre = document.createElement('pre');
+        pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:#09090b;border:1px solid #27272a;border-radius:6px;padding:10px;font-size:10px;color:#d4d4d8;';
+        pre.textContent = JSON.stringify(koffiMontagePlan, null, 2);
+        output.replaceChildren(pre);
+        if (exportBtn) exportBtn.disabled = false;
+      } catch (error) {
+        output.textContent = 'No se pudo generar el plan: ' + (error.message || 'error desconocido');
+        koffiMontagePlan = null;
+        if (exportBtn) exportBtn.disabled = true;
+      }
+    }
+
+    function descargarPlanMontaje() {
+      if (!koffiMontagePlan) return;
+      const blob = new Blob([JSON.stringify(koffiMontagePlan, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'koffi-plan-montaje.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
     }
 
     async function obtenerBlobImagen(imgId) {
