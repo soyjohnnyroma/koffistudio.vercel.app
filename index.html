@@ -1606,7 +1606,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
 
     // Reconcilia checkpoints guardados con el guion, escenas y recursos que realmente se recuperaron.
     // Solo cambia estados locales del proyecto; no genera, borra ni reemplaza imágenes.
-    async async function coreReconciliarEtapasProduccion(projectId) {
+    async function coreReconciliarEtapasProduccion(projectId) {
       if (!coreStore || !projectId || coreActiveProjectId !== projectId || coreRestoring) return false;
       const project = coreStore.get(projectId);
       if (!project) return false;
