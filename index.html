@@ -1598,6 +1598,9 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       restaurarImagenProduccion(project.projectId);
       restaurarGaleriaLote(project.projectId);
       restaurarGaleriaPruebasEscena(project.projectId);
+      sincronizarRegistroRecursosProduccion(project.projectId).catch(error => {
+        console.warn('Koffi: no se pudo sincronizar el registro común de recursos.', error);
+      });
       estadoGuardado(`✓ Producción recuperada: ${project.title}`);
     }
 
@@ -2766,6 +2769,86 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return registros
         .filter(item => !options.type || item.type === options.type)
         .sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+    }
+
+    // Reconstruye el índice para imágenes guardadas antes de incorporar assetRegistry.
+    // No mueve, modifica ni elimina los archivos originales.
+    async function sincronizarRegistroRecursosProduccion(projectId) {
+      if (!projectId) return [];
+      const db = await abrirKoffiImageDB();
+      const datos = await new Promise((resolve, reject) => {
+        const tx = db.transaction(['images', 'sceneTests', 'batchImages'], 'readonly');
+        const resultado = { master: null, tests: [], batch: [] };
+        const masterRequest = tx.objectStore('images').get(projectId);
+        const testsRequest = tx.objectStore('sceneTests').index('projectId').getAll(projectId);
+        const batchRequest = tx.objectStore('batchImages').index('projectId').getAll(projectId);
+        masterRequest.onsuccess = () => { resultado.master = masterRequest.result || null; };
+        testsRequest.onsuccess = () => { resultado.tests = testsRequest.result || []; };
+        batchRequest.onsuccess = () => { resultado.batch = batchRequest.result || []; };
+        tx.oncomplete = () => resolve(resultado);
+        tx.onerror = () => reject(tx.error || new Error('No se pudieron leer los recursos existentes.'));
+        tx.onabort = () => reject(tx.error || new Error('Se canceló la lectura de recursos existentes.'));
+      });
+      const registros = [];
+      const stamp = new Date().toISOString();
+      if (datos.master?.blob) registros.push({
+        assetId: projectId + '::master-image',
+        projectId,
+        sceneId: null,
+        type: 'master-image',
+        storageStore: 'images',
+        storageKey: projectId,
+        mimeType: datos.master.blob.type || 'image/png',
+        size: datos.master.blob.size,
+        status: 'ready',
+        info: String(datos.master.info || ''),
+        createdAt: stamp,
+        updatedAt: stamp
+      });
+      datos.tests.forEach(item => {
+        if (!item.blob) return;
+        registros.push({
+          assetId: item.assetId,
+          projectId,
+          sceneId: item.sceneId,
+          type: 'scene-test-image',
+          storageStore: 'sceneTests',
+          storageKey: item.assetId,
+          mimeType: item.blob.type || 'image/png',
+          size: item.blob.size,
+          status: 'ready',
+          prompt: item.prompt || '',
+          createdAt: item.updatedAt || stamp,
+          updatedAt: item.updatedAt || stamp
+        });
+      });
+      datos.batch.forEach(item => {
+        if (!item.blob) return;
+        registros.push({
+          assetId: item.assetId,
+          projectId,
+          sceneId: item.sceneId,
+          type: 'scene-image',
+          storageStore: 'batchImages',
+          storageKey: item.assetId,
+          mimeType: item.blob.type || 'image/png',
+          size: item.blob.size,
+          status: 'ready',
+          batchId: item.batchId || '',
+          createdAt: item.updatedAt || stamp,
+          updatedAt: item.updatedAt || stamp
+        });
+      });
+      if (!registros.length) return [];
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('assetRegistry', 'readwrite');
+        const store = tx.objectStore('assetRegistry');
+        registros.forEach(item => store.put(item));
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('No se pudo reconstruir el registro común de recursos.'));
+        tx.onabort = () => reject(tx.error || new Error('Se canceló la reconstrucción del registro común.'));
+      });
+      return registros;
     }
 
     async function guardarImagenProduccion(src, info, projectId) {
