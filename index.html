@@ -1833,6 +1833,17 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         return;
       }
       const changedFromConfirmed = !!lastVersion && lastVersion.text !== text;
+      if (changedFromConfirmed) {
+        const proceed = confirm(
+          'El texto actual es diferente de la última revisión confirmada.\\n\\n' +
+          'Si continúas, Koffi conservará las escenas y las imágenes, pero las marcará como desactualizadas para que puedas revisarlas antes del montaje.\\n\\n' +
+          '¿Confirmas esta nueva revisión del guion?'
+        );
+        if (!proceed) {
+          estadoGuardado('Confirmación cancelada. Guion, escenas e imágenes permanecen sin cambios.');
+          return;
+        }
+      }
       const nextRevision = changedFromConfirmed
         ? (project.sourceRevision || lastVersion.revision || 1) + 1
         : (project.sourceRevision || 1);
