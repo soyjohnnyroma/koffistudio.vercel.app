@@ -236,6 +236,10 @@
           <div id="img-loading" style="display:none; color:#10b981; font-family:monospace; font-size:11px; margin-bottom:8px;">Renderizando...</div>
           <img id="img-result" class="image-preview" alt="Preview Visual">
           <div id="img-info" class="console-out" style="height:auto; min-height:90px; max-height:260px; overflow:auto; margin-top:10px; white-space:pre-wrap;" aria-live="polite">Toca GENERAR TODAS LAS IMÁGENES para crear el lote. La preparación individual es opcional.</div>
+          <div style="margin-top:14px;">
+            <div style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#a1a1aa;margin-bottom:8px;">PRUEBAS INDIVIDUALES GUARDADAS · ESTA PRODUCCIÓN</div>
+            <div id="img-test-gallery" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px;" aria-live="polite"></div>
+          </div>
           <div id="img-gallery" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:12px;" aria-live="polite"></div>
         </div>
       </div>
@@ -1593,6 +1597,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       coreRenderSelector();
       restaurarImagenProduccion(project.projectId);
       restaurarGaleriaLote(project.projectId);
+      restaurarGaleriaPruebasEscena(project.projectId);
       estadoGuardado(`✓ Producción recuperada: ${project.title}`);
     }
 
@@ -2597,6 +2602,26 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           img.removeAttribute('src'); img.style.display = 'none';
           const info = document.getElementById('img-info');
           if (info) info.textContent = 'Imagen eliminada de esta producción. La producción y sus demás datos siguen intactos.';
+        } else if (tipo === 'scene-test') {
+          if (!projectId || !img.dataset.koffiSceneId) throw new Error('No se identificó la prueba individual.');
+          const sceneId = img.dataset.koffiSceneId;
+          const assetId = projectId + '::' + sceneId;
+          const db = await abrirKoffiImageDB();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction('sceneTests', 'readwrite');
+            tx.objectStore('sceneTests').delete(assetId);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error('No se pudo eliminar la prueba individual.'));
+            tx.onabort = () => reject(tx.error || new Error('Se canceló la eliminación.'));
+          });
+          const url = koffiSceneTestUrls.get(assetId);
+          if (url) { URL.revokeObjectURL(url); koffiSceneTestUrls.delete(assetId); }
+          document.querySelectorAll('[data-scene-test-id]').forEach(card => {
+            if (card.dataset.sceneTestId === sceneId) card.remove();
+          });
+          img.removeAttribute('src'); img.style.display = 'none';
+          const info = document.getElementById('img-info');
+          if (info) info.textContent = 'Prueba individual eliminada de esta producción. La imagen principal y las demás escenas siguen intactas.';
         } else if (tipo === 'batch') {
           if (!projectId || !img.dataset.koffiSceneId) throw new Error('No se identificó la escena de esta imagen.');
           const db = await abrirKoffiImageDB();
@@ -2653,17 +2678,22 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     let koffiImageDbPromise = null;
     let koffiRestoredImageUrl = null;
     const koffiBatchImageUrls = new Map();
+    const koffiSceneTestUrls = new Map();
 
     function abrirKoffiImageDB() {
       if (!('indexedDB' in window)) return Promise.reject(new Error('IndexedDB no está disponible.'));
       if (koffiImageDbPromise) return koffiImageDbPromise;
       koffiImageDbPromise = new Promise((resolve, reject) => {
-        const request = indexedDB.open('koffi_visual_assets_v1', 2);
+        const request = indexedDB.open('koffi_visual_assets_v1', 3);
         request.onupgradeneeded = () => {
           const db = request.result;
           if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'projectId' });
           if (!db.objectStoreNames.contains('batchImages')) {
             const store = db.createObjectStore('batchImages', { keyPath: 'assetId' });
+            store.createIndex('projectId', 'projectId', { unique: false });
+          }
+          if (!db.objectStoreNames.contains('sceneTests')) {
+            const store = db.createObjectStore('sceneTests', { keyPath: 'assetId' });
             store.createIndex('projectId', 'projectId', { unique: false });
           }
         };
@@ -2693,6 +2723,94 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         tx.onabort = () => reject(tx.error || new Error('Se canceló el guardado de la imagen.'));
       });
       return true;
+    }
+
+    async function guardarImagenPruebaEscena(item, src, projectId) {
+      if (!projectId || !item?.sceneId || !src) throw new Error('Falta producción, escena o imagen para guardar la prueba.');
+      const blob = await (await fetch(src)).blob();
+      const assetId = `${projectId}::${item.sceneId}`;
+      const registro = {
+        assetId,
+        projectId,
+        sceneId: item.sceneId,
+        sceneIndex: Number.isInteger(item.sceneIndex) ? item.sceneIndex : 0,
+        prompt: item.prompt || '',
+        ratio: item.ratio || '16:9',
+        niche: item.niche || '',
+        info: String(item.info || ''),
+        blob,
+        updatedAt: new Date().toISOString()
+      };
+      const db = await abrirKoffiImageDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('sceneTests', 'readwrite');
+        tx.objectStore('sceneTests').put(registro);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('No se pudo guardar la prueba individual.'));
+        tx.onabort = () => reject(tx.error || new Error('Se canceló el guardado de la prueba individual.'));
+      });
+      const oldUrl = koffiSceneTestUrls.get(assetId);
+      if (oldUrl) URL.revokeObjectURL(oldUrl);
+      const url = URL.createObjectURL(blob);
+      koffiSceneTestUrls.set(assetId, url);
+      return url;
+    }
+
+    function agregarImagenPruebaGuardada(registro, imagen, estadoTexto = '✓ Última prueba guardada') {
+      const galeria = document.getElementById('img-test-gallery');
+      if (!galeria) return;
+      const tarjeta = document.createElement('div');
+      tarjeta.dataset.sceneTestId = registro.sceneId;
+      tarjeta.style.cssText = 'border:1px solid #333;border-radius:10px;padding:8px;background:#111;';
+      const titulo = document.createElement('div');
+      titulo.textContent = `Escena ${(registro.sceneIndex || 0) + 1}`;
+      titulo.style.cssText = 'font-size:12px;font-weight:700;margin-bottom:6px;color:#fff;';
+      const img = document.createElement('img');
+      img.id = `img-prueba-${(registro.sceneIndex || 0) + 1}`;
+      img.src = imagen;
+      img.alt = `Última prueba individual guardada para la escena ${(registro.sceneIndex || 0) + 1}`;
+      img.dataset.koffiAssetType = 'scene-test';
+      img.dataset.koffiProjectId = registro.projectId;
+      img.dataset.koffiSceneId = registro.sceneId;
+      img.style.cssText = 'width:100%;height:auto;display:block;border-radius:6px;';
+      crearMenuAccionesImagen(img, `koffi-studio-prueba-escena-${(registro.sceneIndex || 0) + 1}.png`);
+      const estado = document.createElement('div');
+      estado.textContent = estadoTexto;
+      estado.style.cssText = 'font-size:11px;color:#10b981;margin-top:6px;';
+      tarjeta.append(titulo, img.previousElementSibling, img, estado);
+      galeria.appendChild(tarjeta);
+    }
+
+    async function restaurarGaleriaPruebasEscena(projectId) {
+      const galeria = document.getElementById('img-test-gallery');
+      if (!galeria) return;
+      for (const url of koffiSceneTestUrls.values()) URL.revokeObjectURL(url);
+      koffiSceneTestUrls.clear();
+      galeria.innerHTML = '';
+      if (!projectId) return;
+      try {
+        const db = await abrirKoffiImageDB();
+        const registros = await new Promise((resolve, reject) => {
+          const tx = db.transaction('sceneTests', 'readonly');
+          const request = tx.objectStore('sceneTests').index('projectId').getAll(projectId);
+          request.onsuccess = () => resolve(request.result || []);
+          request.onerror = () => reject(request.error || new Error('No se pudieron recuperar las pruebas individuales.'));
+        });
+        if (coreActiveProjectId !== projectId) return;
+        registros.sort((a, b) => (a.sceneIndex || 0) - (b.sceneIndex || 0));
+        registros.forEach(registro => {
+          if (!registro.blob) return;
+          const url = URL.createObjectURL(registro.blob);
+          koffiSceneTestUrls.set(registro.assetId, url);
+          agregarImagenPruebaGuardada(registro, url, '✓ Recuperada de esta producción');
+        });
+      } catch (error) {
+        console.warn('Koffi: no se pudieron restaurar las pruebas individuales.', error);
+        if (coreActiveProjectId === projectId) {
+          const info = document.getElementById('img-info');
+          if (info) info.textContent += '\n⚠️ No se pudieron recuperar las pruebas individuales: ' + (error.message || 'Error desconocido');
+        }
+      }
     }
 
     async function obtenerRegistroImagenLote(projectId, sceneId) {
@@ -3028,20 +3146,36 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return data.image;
     }
 
-    async function mostrarImagenPruebaEscena(src, info) {
+    async function mostrarImagenPruebaEscena(src, info, item) {
       const img = document.getElementById('img-result');
       const loader = document.getElementById('img-loading');
       const inf = document.getElementById('img-info');
       img.dataset.koffiAssetType = 'preview';
-      img.dataset.koffiProjectId = coreActiveProjectId || '';
+      img.dataset.koffiProjectId = item?.projectId || coreActiveProjectId || '';
+      img.dataset.koffiSceneId = item?.sceneId || '';
       const menu = crearMenuAccionesImagen(img, 'koffi-studio-prueba-escena.png');
       if (menu) menu.style.display = 'none';
       return new Promise((resolve, reject) => {
-        img.onload = () => {
+        img.onload = async () => {
           loader.style.display = 'none';
           img.style.display = 'block';
           if (menu) menu.style.display = 'block';
-          inf.textContent = info + '\\nEsta prueba no modifica ni reemplaza la imagen principal guardada en la producción. Descárgala si quieres conservarla.';
+          inf.textContent = info + '\\nGuardando la última prueba de esta escena en la producción...';
+          try {
+            const url = await guardarImagenPruebaEscena({ ...item, info }, src, item?.projectId || coreActiveProjectId);
+            const registro = {
+              ...item,
+              projectId: item?.projectId || coreActiveProjectId,
+              info,
+              updatedAt: new Date().toISOString()
+            };
+            agregarImagenPruebaGuardada(registro, url);
+            img.dataset.koffiAssetType = 'scene-test';
+            inf.textContent = info + '\\n✓ Prueba individual guardada en esta producción. La imagen principal permanece intacta.';
+          } catch (error) {
+            img.dataset.koffiAssetType = 'preview';
+            inf.textContent = info + '\\n⚠️ La imagen se generó, pero no se pudo guardar: ' + (error.message || 'Error desconocido');
+          }
           resolve();
         };
         img.onerror = () => reject(new Error('La imagen de prueba no cargó.'));
@@ -3085,7 +3219,14 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       try {
         const imagen = await imagenFlux(prompt, ratio, w, h);
         const etiquetaPrueba = `✓ Prueba individual · Escena ${(aprobado.sceneIndex ?? 0) + 1} · ${concepto.titulo}: ${concepto.idea} · ${contexto.niche} · ${ratio}. Imagen generada con FLUX.2 Klein 4B.`;
-        await mostrarImagenPruebaEscena(imagen, etiquetaPrueba);
+        await mostrarImagenPruebaEscena(imagen, etiquetaPrueba, {
+          projectId: coreActiveProjectId,
+          sceneId: aprobado.sceneId || `scene-${(aprobado.sceneIndex ?? 0) + 1}`,
+          sceneIndex: aprobado.sceneIndex ?? 0,
+          prompt,
+          ratio,
+          niche: contexto.niche
+        });
       } catch (error) {
         loader.style.display = 'none';
         info.textContent = '⚠️ No se pudo generar la imagen.\n' + (error.message || 'Error desconocido');
