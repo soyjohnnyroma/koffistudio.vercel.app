@@ -112,6 +112,14 @@
       <button type="button" id="core-project-archive" class="btn-secondary" style="width:auto;border-color:#7f1d1d;color:#fca5a5;">ARCHIVAR</button>
       <button type="button" id="core-project-archived" class="btn-secondary" style="width:auto;">VER ARCHIVADAS</button>
     </section>
+    <section id="koffi-pipeline-dashboard" aria-live="polite" style="margin:0 0 14px;padding:13px;background:linear-gradient(135deg,#0b0b0d,#111114);border:1px solid #34343a;border-radius:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div><div style="font-size:10px;letter-spacing:.12em;color:#a1a1aa;font-weight:700;">KOFFI CORE · FLUJO DE PRODUCCIÓN</div><div id="koffi-pipeline-summary" style="font-size:13px;font-weight:600;margin-top:3px;">Preparando estado del proyecto…</div></div>
+        <button type="button" class="btn-secondary" style="width:auto;padding:6px 10px;" onclick="coreRenderPipeline()">ACTUALIZAR ESTADO</button>
+      </div>
+      <div id="koffi-pipeline-stages" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;"></div>
+      <p style="font-size:10px;color:#71717a;margin-top:9px;">El panel refleja los checkpoints guardados. Las etapas que requieren un proveedor o intervención externa se indicarán como pendientes de acción.</p>
+    </section>
     <div class="marquee-wrapper"><div class="marquee-track marquee-left" id="track-1"></div></div>
     <div class="marquee-wrapper"><div class="marquee-track marquee-right" id="track-2"></div></div>
     <p id="estilo-activo"></p>
@@ -1557,7 +1565,43 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         const stageStatus = active?.stages?.[currentStage]?.status || 'pending';
         const stageLabel = { pending: 'pendiente', in_progress: 'en curso', needs_user: 'requiere acción', needs_review: 'revisión', completed: 'completada', blocked: 'bloqueada', stale: 'desactualizada' }[stageStatus] || stageStatus;
         status.textContent = active ? `Rev. ${active.revision} · ${active.status === 'draft' ? 'Borrador' : active.status} · ${stageNames[currentStage] || currentStage}: ${stageLabel}` : 'Sin producción activa';
+        coreRenderPipeline();
       }
+    }
+
+    function coreRenderPipeline() {
+      const grid = document.getElementById('koffi-pipeline-stages');
+      const summary = document.getElementById('koffi-pipeline-summary');
+      if (!grid || !coreStore) return;
+      const project = coreStore.getActive();
+      if (!project) {
+        grid.innerHTML = '';
+        if (summary) summary.textContent = 'Crea o selecciona una producción para iniciar.';
+        return;
+      }
+      const stages = [
+        ['script','Guion','tab-guion'],['scenes','Escenas','tab-escenas'],['visuals','Imágenes','tab-imagenes'],
+        ['voice','Voz','tab-audio'],['editing','Montaje','tab-edicion'],['delivery','Entrega','tab-edicion']
+      ];
+      const labels = {pending:'Pendiente',in_progress:'En curso',needs_user:'Requiere acción',needs_review:'Por revisar',completed:'Completada',blocked:'Bloqueada',stale:'Desactualizada'};
+      const done = stages.filter(([key]) => project.stages?.[key]?.status === 'completed').length;
+      if (summary) summary.textContent = project.title + ' · ' + done + ' de 6 etapas completadas';
+      grid.innerHTML = '';
+      stages.forEach(([key,name,tab]) => {
+        const state = project.stages?.[key]?.status || 'pending';
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'btn-secondary';
+        card.style.cssText = 'width:100%;text-align:left;padding:9px 10px;border-color:' + (state === 'completed' ? '#166534' : state === 'blocked' ? '#7f1d1d' : '#27272a') + ';';
+        card.innerHTML = '<span style="display:block;font-size:11px;font-weight:700;">' + name + '</span><span style="display:block;font-size:10px;color:#a1a1aa;margin-top:2px;">' + (labels[state] || state) + '</span>';
+        card.onclick = () => {
+          const target = document.getElementById(tab);
+          const nav = document.querySelector('.tab-btn[onclick*="' + tab + '"]');
+          if (target && nav) openTab(tab, nav);
+          else if (target) target.scrollIntoView({behavior:'smooth',block:'start'});
+        };
+        grid.appendChild(card);
+      });
     }
 
     // Registro de ejecución por etapa: conserva checkpoint y estado en el mismo proyecto.
