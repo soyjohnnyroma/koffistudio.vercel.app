@@ -2099,6 +2099,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const stopBtn = document.getElementById('btn-stop');
       const nota = document.getElementById('ref-note');
       if (!topic) { alert('Escribe un tema o toca 🎲 para elegir una idea.'); return; }
+      coreActualizarEtapa('script', 'in_progress', { topic, startedAt: new Date().toISOString() });
 
       const refInfo = parseRef(ref);
       const refTexto = refInfo.tipo === 'texto'
@@ -2242,6 +2243,7 @@ ${avance.capitulos.map((texto, i) => `CAPÍTULO ${i + 1}:\n${texto.slice(-2200)}
             avance = null;
             guardarProyecto();
             document.getElementById('btn-alargar').style.display = 'block';
+            coreActualizarEtapa('script', 'completed', { topic, chapters: avance ? 0 : (guionListo?.capitulos?.length || 0), completedAt: new Date().toISOString() });
           } else {
             avance.estado = 'pausado';
             guardarProyecto();
@@ -2252,6 +2254,7 @@ ${avance.capitulos.map((texto, i) => `CAPÍTULO ${i + 1}:\n${texto.slice(-2200)}
         c.value = parcial + '⚠️ ' + err.message;
         if (parcial) { c.dataset.ready = '1'; actualizarContador(parcial); }
         if (avance) { avance.estado = 'error_o_pausa'; guardarProyecto(); }
+        coreActualizarEtapa('script', avance && avance.capitulos.length ? 'in_progress' : 'blocked', { topic, partialChapters: avance?.capitulos?.length || 0, error: String(err?.message || err), failedAt: new Date().toISOString() });
       } finally {
         btn.disabled = false;
         stopBtn.style.display = 'none';
@@ -2521,6 +2524,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       const cont = document.getElementById('scenes-container');
       const btn = document.getElementById('btn-escenas');
       if (guion.length < 200) { alert('Primero genera un guion en la Pestaña 1.'); return; }
+      coreActualizarEtapa('scenes', 'in_progress', { scriptCharacters: guion.length, requestedScenes: parseInt(document.getElementById('scene-count').value, 10), startedAt: new Date().toISOString() });
       const n = parseInt(document.getElementById('scene-count').value, 10);
       const contexto = obtenerContextoVisual();
       const ratio = contexto.ratio;
@@ -2620,6 +2624,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           invalidarBriefVisual('Las escenas visuales cambiaron.');
           guardarProyecto();
         }
+        coreActualizarEtapa('scenes', escenasGuardadas.length === n ? 'completed' : 'needs_review', { total: n, completed: escenasGuardadas.length, completedAt: new Date().toISOString() });
         if (escenasGuardadas.length !== n) {
           console.warn(`Escenas incompletas: ${escenasGuardadas.length}/${n}. Se conservan las escenas válidas.`);
         }
@@ -2629,6 +2634,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         note.textContent = escenasGuardadas.length
           ? `⚠️ ${err.message}. Se conservaron ${escenasGuardadas.length} escena(s) anteriores o válidas.`
           : '⚠️ ' + err.message;
+        coreActualizarEtapa('scenes', escenasGuardadas.length ? 'needs_review' : 'blocked', { requested: n, retained: escenasGuardadas.length, error: String(err?.message || err), failedAt: new Date().toISOString() });
       } finally {
         btn.disabled = false;
         btn.textContent = '🎬 CREAR ESCENAS DESDE EL GUION';
