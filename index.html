@@ -1516,7 +1516,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           directionHistory: Array.isArray(item.directionHistory) ? item.directionHistory : [],
           promptVersion: item.promptVersion || 'raw-v1',
           sourceScriptRevision: Number.isInteger(item.sourceScriptRevision) ? item.sourceScriptRevision : sourceRevision,
-          status: item.status || statusDefault || 'ready'
+          status: item.status || statusDefault || 'ready',
+          selectedVisualSource: ['batch', 'scene-test'].includes(item.selectedVisualSource) ? item.selectedVisualSource : null
         };
       });
     }
@@ -2920,6 +2921,42 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return url;
     }
 
+    // La elección visual se guarda en la escena, no en la tarjeta temporal de la galería.
+    function actualizarControlesSeleccionVisual(sceneId) {
+      const escena = escenasGuardadas.find(item => item.sceneId === sceneId);
+      document.querySelectorAll('[data-koffi-select-scene]').forEach(button => {
+        if (button.dataset.koffiSelectScene !== sceneId) return;
+        const selected = !!escena && escena.selectedVisualSource === button.dataset.koffiSelectSource;
+        button.textContent = selected ? '✓ IMAGEN ELEGIDA PARA EL MONTAJE' : 'ELEGIR PARA EL MONTAJE';
+        button.style.background = selected ? '#064e3b' : '#18181b';
+        button.style.borderColor = selected ? '#10b981' : '#52525b';
+        button.style.color = selected ? '#d1fae5' : '#f4f4f5';
+        button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        const card = button.closest('[data-scene-test-id], [data-batch-scene-id]');
+        if (card) card.style.borderColor = selected ? '#10b981' : '#333';
+      });
+    }
+
+    function crearControlSeleccionVisual(sceneId, source) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.koffiSelectScene = String(sceneId || '');
+      button.dataset.koffiSelectSource = source;
+      button.style.cssText = 'width:100%;margin-top:9px;padding:10px 8px;border:1px solid #52525b;border-radius:7px;background:#18181b;color:#f4f4f5;font-size:11px;font-weight:700;cursor:pointer;';
+      button.addEventListener('click', () => {
+        if (!coreActiveProjectId || !sceneId) return;
+        const escena = escenasGuardadas.find(item => item.sceneId === sceneId);
+        if (!escena) { alert('No se encontró la escena asociada a esta imagen.'); return; }
+        escena.selectedVisualSource = source;
+        guardarProyecto();
+        actualizarControlesSeleccionVisual(sceneId);
+        const info = document.getElementById('img-info');
+        if (info) info.textContent = '✓ Imagen elegida para el montaje en la escena ' + (escena.order || '');
+      });
+      actualizarControlesSeleccionVisual(sceneId);
+      return button;
+    }
+
     function agregarImagenPruebaGuardada(registro, imagen, estadoTexto = '✓ Última prueba guardada') {
       const galeria = document.getElementById('img-test-gallery');
       if (!galeria || !registro || !registro.sceneId || !imagen) return;
@@ -2972,8 +3009,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         menu.style.display = 'block';
         encabezado.appendChild(menu);
       }
-      tarjeta.append(encabezado, img, estado);
+      const selectorVisual = crearControlSeleccionVisual(registro.sceneId, 'scene-test');
+      tarjeta.append(encabezado, img, estado, selectorVisual);
       galeria.appendChild(tarjeta);
+      actualizarControlesSeleccionVisual(registro.sceneId);
     }
 
     async function restaurarGaleriaPruebasEscena(projectId) {
@@ -3512,8 +3551,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       repetir.textContent = '↻ Regenerar esta imagen';
       repetir.style.cssText = 'width:100%;margin-top:7px;font-size:11px;';
       repetir.onclick = () => reintentarImagenLote(item.sceneId || item.indice);
-      tarjeta.append(titulo, menu, img, estado, repetir);
+      const selectorVisual = crearControlSeleccionVisual(item.sceneId, 'batch');
+      tarjeta.append(titulo, menu, img, estado, selectorVisual, repetir);
       galeria.appendChild(tarjeta);
+      actualizarControlesSeleccionVisual(item.sceneId);
     }
 
     async function generarLoteImagenes() {
