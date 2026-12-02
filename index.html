@@ -1787,7 +1787,11 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           const confirmedVersion = Array.isArray(project.script.versions)
             ? project.script.versions[project.script.versions.length - 1]
             : null;
-          project.script.status = !editorText.trim() ? 'empty' : (confirmedVersion && confirmedVersion.text === editorText ? 'ready' : 'draft');
+          // El editor puede añadir espacios o saltos finales al recuperar el texto.
+          // Normalizar los extremos evita degradar una revisión confirmada al autosalvar.
+          const matchesConfirmedVersion = !!confirmedVersion &&
+            String(confirmedVersion.text || '').trim() === editorText.trim();
+          project.script.status = !editorText.trim() ? 'empty' : (matchesConfirmedVersion ? 'ready' : 'draft');
           project.script.generation = { avance: avance || null, guionListo: guionListo || null };
           project.scenes.items = coreEscenasConMetadatos(escenasGuardadas, project.sourceRevision || 1);
           project.scenes.sourceScriptRevision = project.scenes.items.length ? (project.sourceRevision || 1) : null;
@@ -1828,7 +1832,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const project = coreStore.get(coreActiveProjectId);
       const versions = Array.isArray(project?.script?.versions) ? project.script.versions : [];
       const lastVersion = versions[versions.length - 1];
-      if (lastVersion && lastVersion.text === text) {
+      if (lastVersion && String(lastVersion.text || '').trim() === text.trim()) {
         coreStore.update(coreActiveProjectId, p => {
           p.script.status = 'ready';
           p.stages.script.status = 'completed';
