@@ -1615,7 +1615,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const confirmed = versions.length && versions[versions.length - 1]?.text === project.script?.text;
       const generated = project.script?.generation?.guionListo;
       const generationComplete = !!(generated && Array.isArray(generated.capitulos) &&
-        generated.capitulos.length && scriptText === generated.capitulos.join('\\n\\n').trim());
+        generated.capitulos.length && scriptText === generated.capitulos.join('\n\n').trim());
       const progress = project.script?.generation?.avance;
       const scriptState = !scriptText ? 'pending' : (confirmed || generationComplete ? 'completed' :
         (progress && Array.isArray(progress.capitulos) && progress.capitulos.length ? 'in_progress' : 'needs_review'));
@@ -1628,8 +1628,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         selected++;
         const sceneId = String(scene.sceneId || '');
         const card = scene.selectedVisualSource === 'batch'
-          ? document.querySelector('[data-batch-scene-id="' + CSS.escape(sceneId) + '"]')
-          : document.querySelector('[data-scene-test-id="' + CSS.escape(sceneId) + '"]');
+          ? Array.from(document.querySelectorAll('[data-batch-scene-id]')).find(card => card.dataset.batchSceneId === sceneId)
+          : Array.from(document.querySelectorAll('[data-scene-test-id]')).find(card => card.dataset.sceneTestId === sceneId);
         if (card && card.querySelector('img')) available++;
       });
       const visualsState = !selected ? 'pending' :
@@ -1784,7 +1784,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             styleIndex: estiloActual
           };
           const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
-            editorText.trim() === guionListo.capitulos.join('\\n\\n').trim());
+            editorText.trim() === guionListo.capitulos.join('\n\n').trim());
           project.stages.script.status = !editorText.trim() ? 'pending' :
             (project.script.status === 'ready' || generationComplete ? 'completed' :
               (avance && Array.isArray(avance.capitulos) && avance.capitulos.length ? 'in_progress' : 'needs_review'));
