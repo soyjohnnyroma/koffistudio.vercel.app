@@ -255,20 +255,18 @@
 
     <div id="tab-audio" class="tab-content">
       <div class="panel-box">
-        <label class="input-label">Opciones para tu Voz Clonada</label>
+        <label class="input-label">MOTOR VOCAL · A2E</label>
         <div class="card-item">
-          <strong style="color:#fff; font-size:12px;">Vía 1: Google Colab (25 Minutos Continuos de un Tirón)</strong>
-          <p style="font-size:11px; color:#a1a1aa; margin-top:4px;">Copia el guion con el botón de la pestaña 1, abre VoiceStudio en Colab, pega el texto y descarga el MP3 completo.</p>
-          <a href="https://colab.research.google.com/" target="_blank" style="text-decoration:none;">
-            <button class="btn-main" style="margin-top:8px;">🚀 ABRIR GOOGLE COLAB (VOICESTUDIO)</button>
-          </a>
-        </div>
-        <div class="card-item">
-          <strong style="color:#fff; font-size:12px;">Vía 2: Divisor Seguro para A2E.AI (~900 caracteres)</strong>
-          <p style="font-size:11px; color:#a1a1aa; margin-top:4px;">Divide el texto por oraciones completas para no cortar ideas.</p>
-          <button class="btn-secondary" onclick="trocearGuionA2E()">✂️ FRAGMENTAR GUION PARA A2E</button>
+          <strong style="color:#fff;font-size:12px;">Tu voz clonada</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Pega aquí el ID de tu voz clonada de A2E. Se guarda solo en este navegador; no es la clave API.</p>
+          <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="ID de voz clonada (user_voice_id)" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
+          <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API de A2E permanece en el servidor y nunca se escribe aquí.</div>
+          <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR LOCUCIÓN COMPLETA</button>
+          <button class="btn-secondary" id="a2e-resume-btn" type="button" style="margin-top:8px;" onclick="generarLocucionA2E(true)">↻ REANUDAR / REINTENTAR BLOQUES FALLIDOS</button>
+          <div id="a2e-progress" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Cuando la API esté configurada, Koffi generará y guardará cada bloque de hasta 900 caracteres.</div>
           <div id="chunks-container" style="margin-top:10px;"></div>
-            </div>      </div>
+        </div>
+      </div>
     </div>
 
     <div id="tab-edicion" class="tab-content">
@@ -4249,33 +4247,190 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
     }
 
-    // ===== DIVISOR A2E =====
-    function trocearGuionA2E() {
-      const consola = document.getElementById('script-console');
-      const fullText = consola.value;
-      const container = document.getElementById('chunks-container');
-      container.innerHTML = "";
-      if (fullText.trim().length < 50) { alert('Escribe o genera un guion de al menos 50 caracteres en la Pestaña 1.'); return; }
-      const sentences = fullText.split(/(?<=[.?!])\s+/);
+    // ===== MOTOR VOCAL A2E: BLOQUES, CHECKPOINT Y REINTENTO =====
+    function dividirGuionA2E(texto, maximo = 900) {
+      const normalized = String(texto || '').replace(/\r/g, '').trim();
+      if (!normalized) return [];
+      const sentences = normalized.match(/[^.!?。！？]+[.!?。！？]+(?:["'”’）)\]]*|$)|[^.!?。！？]+$/g) || [normalized];
       const chunks = [];
-      let cur = "";
-      sentences.forEach(s => {
-        if ((cur + s).length < 900) cur += (cur ? " " : "") + s;
-        else { if (cur) chunks.push(cur); cur = s; }
+      let current = '';
+      const pushWords = (sentence) => {
+        const words = sentence.trim().split(/\s+/);
+        let part = '';
+        words.forEach(word => {
+          if (word.length > maximo) {
+            if (part) { chunks.push(part); part = ''; }
+            for (let p = 0; p < word.length; p += maximo) chunks.push(word.slice(p, p + maximo));
+          } else if ((part ? part.length + 1 : 0) + word.length <= maximo) {
+            part += (part ? ' ' : '') + word;
+          } else {
+            if (part) chunks.push(part);
+            part = word;
+          }
+        });
+        if (part) chunks.push(part);
+      };
+      sentences.forEach(sentence => {
+        const s = sentence.trim();
+        if (!s) return;
+        if (s.length > maximo) {
+          if (current) { chunks.push(current); current = ''; }
+          pushWords(s);
+        } else if ((current ? current.length + 1 : 0) + s.length <= maximo) {
+          current += (current ? ' ' : '') + s;
+        } else {
+          if (current) chunks.push(current);
+          current = s;
+        }
       });
-      if (cur) chunks.push(cur);
+      if (current) chunks.push(current);
+      return chunks.filter(Boolean);
+    }
+
+    function a2eHash(texto) {
+      let hash = 2166136261;
+      for (let i = 0; i < texto.length; i++) {
+        hash ^= texto.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return (hash >>> 0).toString(16);
+    }
+
+    function a2eCheckpointKey(texto, voz) {
+      const project = (typeof coreActiveProjectId !== 'undefined' && coreActiveProjectId) ? coreActiveProjectId : 'local';
+      return 'koffi-a2e-v1:' + project + ':' + a2eHash(texto) + ':' + a2eHash(voz);
+    }
+
+    function a2eMostrarEstado(mensaje) {
+      const el = document.getElementById('a2e-progress');
+      if (el) el.textContent = mensaje;
+    }
+
+    function a2ePintarBloques(chunks, records) {
+      const container = document.getElementById('chunks-container');
+      if (!container) return;
+      container.innerHTML = '';
       chunks.forEach((chunk, i) => {
-        const div = document.createElement('div');
-        div.style = "background:#09090b; border:1px solid #27272a; padding:8px; border-radius:6px; margin-bottom:8px;";
-        div.innerHTML = `
-          <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-            <span style="font-size:10px; color:#10b981; font-weight:700;">BLOQUE ${i + 1} (${chunk.length} CARACTERES)</span>
-            <button style="background:#fff; color:#000; border:none; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:700; cursor:pointer;" onclick="navigator.clipboard.writeText(this.dataset.text); alert('Bloque ${i + 1} copiado.');" data-text="${esc(chunk)}">COPIAR</button>
-          </div>
-          <p style="font-size:10px; color:#a1a1aa; line-height:1.4;">${esc(chunk.substring(0, 100))}...</p>`;
-        container.appendChild(div);
+        const record = records[i] || { status: 'pending' };
+        const card = document.createElement('div');
+        card.style.cssText = 'background:#09090b;border:1px solid #27272a;padding:9px;border-radius:6px;margin-bottom:8px;';
+        const heading = document.createElement('div');
+        heading.style.cssText = 'font-size:10px;color:#10b981;font-weight:700;margin-bottom:6px;';
+        heading.textContent = 'BLOQUE ' + (i + 1) + ' · ' + chunk.length + ' caracteres · ' + (record.status === 'done' ? 'GENERADO' : record.status === 'failed' ? 'FALLÓ' : 'PENDIENTE');
+        card.appendChild(heading);
+        const preview = document.createElement('p');
+        preview.style.cssText = 'font-size:10px;color:#a1a1aa;line-height:1.4;white-space:pre-wrap;';
+        preview.textContent = chunk.slice(0, 180) + (chunk.length > 180 ? '…' : '');
+        card.appendChild(preview);
+        if (record.status === 'done' && record.audioUrl) {
+          const audio = document.createElement('audio');
+          audio.controls = true;
+          audio.preload = 'none';
+          audio.src = '/api/a2e-tts?audio=' + encodeURIComponent(record.audioUrl);
+          audio.style.cssText = 'width:100%;margin-top:8px;';
+          card.appendChild(audio);
+          const link = document.createElement('a');
+          link.href = audio.src;
+          link.download = 'Koffi-locucion-bloque-' + String(i + 1).padStart(3, '0') + '.mp3';
+          link.textContent = 'Descargar bloque ' + (i + 1);
+          link.style.cssText = 'display:inline-block;color:#10b981;font-size:11px;margin-top:6px;';
+          card.appendChild(link);
+        }
+        container.appendChild(card);
       });
     }
+
+    async function generarLocucionA2E(reanudar = false) {
+      const script = document.getElementById('script-console');
+      const voiceInput = document.getElementById('a2e-voice-id');
+      const button = document.getElementById('a2e-generate-btn');
+      const resumeButton = document.getElementById('a2e-resume-btn');
+      const texto = script ? script.value.trim() : '';
+      const voiceId = voiceInput ? voiceInput.value.trim() : '';
+      if (texto.length < 50) { alert('El guion debe tener al menos 50 caracteres.'); return; }
+      if (!voiceId) { alert('Primero pega el ID de tu voz clonada de A2E.'); return; }
+      const chunks = dividirGuionA2E(texto, 900);
+      const key = a2eCheckpointKey(texto, voiceId);
+      let records = [];
+      try { records = JSON.parse(localStorage.getItem(key) || '[]'); } catch (_) { records = []; }
+      records = chunks.map((chunk, i) => {
+        const old = records[i];
+        return old && old.text === chunk && old.status === 'done' && old.audioUrl
+          ? old : { text: chunk, status: 'pending', audioUrl: null, error: null };
+      });
+      if (reanudar) records = records.map(r => r.status === 'failed' ? { ...r, status: 'pending', error: null } : r);
+      localStorage.setItem('koffi-a2e-voice-id', voiceId);
+      if (button) button.disabled = true;
+      if (resumeButton) resumeButton.disabled = true;
+      try {
+        a2ePintarBloques(chunks, records);
+        for (let i = 0; i < chunks.length; i++) {
+          if (records[i].status === 'done' && records[i].audioUrl) continue;
+          records[i].status = 'processing';
+          a2ePintarBloques(chunks, records);
+          a2eMostrarEstado('Generando bloque ' + (i + 1) + ' de ' + chunks.length + '… No cierres la pestaña hasta que termine.');
+          localStorage.setItem(key, JSON.stringify(records));
+          try {
+            const response = await fetch('/api/a2e-tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: chunks[i], user_voice_id: voiceId, speechRate: 1 })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.audioUrl) throw new Error(result.error || 'Respuesta no válida del servidor.');
+            records[i] = { text: chunks[i], status: 'done', audioUrl: result.audioUrl, trace_id: result.trace_id || null, error: null };
+          } catch (error) {
+            records[i] = { text: chunks[i], status: 'failed', audioUrl: null, error: error.message || String(error) };
+          }
+          localStorage.setItem(key, JSON.stringify(records));
+          a2ePintarBloques(chunks, records);
+          const failed = records.filter(r => r.status === 'failed').length;
+          const done = records.filter(r => r.status === 'done').length;
+          a2eMostrarEstado('Avance: ' + done + '/' + chunks.length + ' bloques. Fallidos: ' + failed + '.');
+          if (records[i].status === 'failed') {
+            a2eMostrarEstado('El bloque ' + (i + 1) + ' falló: ' + records[i].error + '\nEl avance está guardado. Pulsa REANUDAR para reintentar sin repetir los bloques completados.');
+          }
+        }
+        const completed = records.filter(r => r.status === 'done').length;
+        const failed = records.filter(r => r.status === 'failed').length;
+        a2eMostrarEstado(failed
+          ? 'Locución incompleta: ' + completed + '/' + chunks.length + ' bloques. Revisa el error y pulsa REANUDAR.'
+          : '✓ Todos los bloques fueron generados (' + completed + '/' + chunks.length + '). Reproduce o descarga cada fragmento en orden. El proyecto original no se modificó.');
+      } finally {
+        if (button) button.disabled = false;
+        if (resumeButton) resumeButton.disabled = false;
+      }
+    }
+
+    function trocearGuionA2E() {
+      const consola = document.getElementById('script-console');
+      const texto = consola ? consola.value : '';
+      const chunks = dividirGuionA2E(texto, 900);
+      const container = document.getElementById('chunks-container');
+      if (!container) return;
+      container.innerHTML = '';
+      if (chunks.length === 0) { alert('Escribe o genera un guion en la Pestaña 1.'); return; }
+      chunks.forEach((chunk, i) => {
+        const div = document.createElement('div');
+        div.style.cssText = 'background:#09090b;border:1px solid #27272a;padding:8px;border-radius:6px;margin-bottom:8px;';
+        const title = document.createElement('div');
+        title.style.cssText = 'font-size:10px;color:#10b981;font-weight:700;margin-bottom:4px;';
+        title.textContent = 'BLOQUE ' + (i + 1) + ' (' + chunk.length + ' caracteres)';
+        const p = document.createElement('p');
+        p.style.cssText = 'font-size:10px;color:#a1a1aa;white-space:pre-wrap;';
+        p.textContent = chunk;
+        div.appendChild(title);
+        div.appendChild(p);
+        container.appendChild(div);
+      });
+      a2eMostrarEstado('Guion dividido en ' + chunks.length + ' bloques. Ninguno supera 900 caracteres.');
+    }
+
+    try {
+      const savedVoiceId = localStorage.getItem('koffi-a2e-voice-id');
+      const voiceInput = document.getElementById('a2e-voice-id');
+      if (voiceInput && savedVoiceId) voiceInput.value = savedVoiceId;
+    } catch (_) {}
 
     // ===== INICIO ROBUSTO =====
     // Cada paso se aísla: un fallo de interfaz no debe impedir el autosalvado
