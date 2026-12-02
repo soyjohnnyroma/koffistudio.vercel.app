@@ -1663,9 +1663,15 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           p.stages.scenes = p.stages.scenes || { status: 'pending' };
           p.stages.visuals = p.stages.visuals || { status: 'pending' };
           p.stages.script.status = scriptState;
-          if (downstreamConfirmsScript && p.script.status !== 'ready') {
+          if (downstreamConfirmsScript) {
             p.script.status = 'ready';
-            p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), recoveredAt: new Date().toISOString(), recoverySource: 'current-scenes-and-selected-images' };
+            p.stages.script.lastRun = {
+              ...(p.stages.script.lastRun || {}),
+              recoveredAt: new Date().toISOString(),
+              recoverySource: 'current-scenes-and-selected-images',
+              recoveredScriptText: scriptText,
+              recoveredSourceRevision: p.sourceRevision
+            };
           }
           p.stages.scenes.status = scenesState;
           p.stages.visuals.status = visualsState;
@@ -1802,7 +1808,17 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
           // Normalizar los extremos evita degradar una revisión confirmada al autosalvar.
           const matchesConfirmedVersion = !!confirmedVersion &&
             String(confirmedVersion.text || '').trim() === editorText.trim();
-          project.script.status = !editorText.trim() ? 'empty' : (matchesConfirmedVersion ? 'ready' : 'draft');
+          const recovery = project.stages?.script?.lastRun || {};
+          // Mantener la recuperación tras autosalvar: el checkpoint se valida contra
+          // el texto y la revisión exactos, no solo contra un indicador anterior.
+          const matchesRecoveredScript = recovery.recoverySource === 'current-scenes-and-selected-images' &&
+            String(recovery.recoveredScriptText || '').trim() === editorText.trim() &&
+            Number(recovery.recoveredSourceRevision) === Number(project.sourceRevision) &&
+            Array.isArray(project.scenes?.items) && project.scenes.items.length > 0 &&
+            project.scenes.items.every(scene => scene.status !== 'stale' &&
+              Number(scene.sourceScriptRevision) === Number(project.sourceRevision));
+          project.script.status = !editorText.trim() ? 'empty' :
+            (matchesConfirmedVersion || matchesRecoveredScript ? 'ready' : 'draft');
           project.script.generation = { avance: avance || null, guionListo: guionListo || null };
           project.scenes.items = coreEscenasConMetadatos(escenasGuardadas, project.sourceRevision || 1);
           project.scenes.sourceScriptRevision = project.scenes.items.length ? (project.sourceRevision || 1) : null;
