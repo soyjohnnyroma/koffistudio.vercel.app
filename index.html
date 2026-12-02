@@ -1604,6 +1604,57 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       });
     }
 
+    // Reconcilia checkpoints guardados con el guion, escenas y recursos que realmente se recuperaron.
+    // Solo cambia estados locales del proyecto; no genera, borra ni reemplaza imágenes.
+    async function coreReconciliarEtapasProduccion(projectId) {
+      if (!coreStore || !projectId || coreActiveProjectId !== projectId || coreRestoring) return false;
+      const project = coreStore.get(projectId);
+      if (!project) return false;
+      const scriptText = String(project.script?.text || '').trim();
+      const versions = Array.isArray(project.script?.versions) ? project.script.versions : [];
+      const confirmed = versions.length && versions[versions.length - 1]?.text === project.script?.text;
+      const generated = project.script?.generation?.guionListo;
+      const generationComplete = !!(generated && Array.isArray(generated.capitulos) &&
+        generated.capitulos.length && scriptText === generated.capitulos.join('\\n\\n').trim());
+      const progress = project.script?.generation?.avance;
+      const scriptState = !scriptText ? 'pending' : (confirmed || generationComplete ? 'completed' :
+        (progress && Array.isArray(progress.capitulos) && progress.capitulos.length ? 'in_progress' : 'needs_review'));
+      const scenes = Array.isArray(project.scenes?.items) ? project.scenes.items : [];
+      const scenesState = !scenes.length ? 'pending' :
+        (scenes.some(scene => scene.status === 'stale' || scene.sourceScriptRevision !== project.sourceRevision) ? 'stale' : 'completed');
+      let selected = 0, available = 0;
+      scenes.forEach(scene => {
+        if (!['batch', 'scene-test'].includes(scene.selectedVisualSource)) return;
+        selected++;
+        const sceneId = String(scene.sceneId || '');
+        const card = scene.selectedVisualSource === 'batch'
+          ? document.querySelector('[data-batch-scene-id="' + CSS.escape(sceneId) + '"]')
+          : document.querySelector('[data-scene-test-id="' + CSS.escape(sceneId) + '"]');
+        if (card && card.querySelector('img')) available++;
+      });
+      const visualsState = !selected ? 'pending' :
+        (selected === scenes.length && available === scenes.length ? 'completed' : 'needs_review');
+      try {
+        coreStore.update(projectId, p => {
+          p.stages = p.stages || {};
+          p.stages.script = p.stages.script || { status: 'pending' };
+          p.stages.scenes = p.stages.scenes || { status: 'pending' };
+          p.stages.visuals = p.stages.visuals || { status: 'pending' };
+          p.stages.script.status = scriptState;
+          p.stages.scenes.status = scenesState;
+          p.stages.visuals.status = visualsState;
+          p.stages.script.lastRun = { ...(p.stages.script.lastRun || {}), reconciledAt: new Date().toISOString(), source: 'persisted-project' };
+          p.stages.scenes.lastRun = { ...(p.stages.scenes.lastRun || {}), reconciledAt: new Date().toISOString(), sceneCount: scenes.length };
+          p.stages.visuals.lastRun = { ...(p.stages.visuals.lastRun || {}), reconciledAt: new Date().toISOString(), selected: selected, available: available };
+        });
+        coreRenderSelector();
+        return true;
+      } catch (error) {
+        console.warn('Koffi: no se pudieron reconciliar los checkpoints.', error);
+        return false;
+      }
+    }
+
     // Registro de ejecución por etapa: conserva checkpoint y estado en el mismo proyecto.
     // No ejecuta proveedores ni altera archivos; prepara la recuperación del flujo.
     function coreActualizarEtapa(stage, status, details = {}) {
@@ -1690,9 +1741,13 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       }
       coreRestoring = false;
       coreRenderSelector();
-      restaurarImagenProduccion(project.projectId);
-      restaurarGaleriaLote(project.projectId);
-      restaurarGaleriaPruebasEscena(project.projectId);
+      Promise.all([
+        restaurarImagenProduccion(project.projectId),
+        restaurarGaleriaLote(project.projectId),
+        restaurarGaleriaPruebasEscena(project.projectId)
+      ]).then(() => coreReconciliarEtapasProduccion(project.projectId)).catch(error => {
+        console.warn('Koffi: no se pudieron reconciliar las etapas tras recuperar los recursos.', error);
+      });
       sincronizarRegistroRecursosProduccion(project.projectId).catch(error => {
         console.warn('Koffi: no se pudo sincronizar el registro común de recursos.', error);
       });
@@ -1728,7 +1783,11 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             imageRatio: document.getElementById('img-ratio')?.value || '16:9',
             styleIndex: estiloActual
           };
-          project.stages.script.status = !editorText.trim() ? 'pending' : (project.script.status === 'ready' ? 'completed' : 'in_progress');
+          const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
+            editorText.trim() === guionListo.capitulos.join('\\n\\n').trim());
+          project.stages.script.status = !editorText.trim() ? 'pending' :
+            (project.script.status === 'ready' || generationComplete ? 'completed' :
+              (avance && Array.isArray(avance.capitulos) && avance.capitulos.length ? 'in_progress' : 'needs_review'));
           if (project.scenes.items.length) project.stages.scenes.status = project.scenes.status === 'stale' ? 'stale' : 'completed';
         });
         coreRenderSelector();
