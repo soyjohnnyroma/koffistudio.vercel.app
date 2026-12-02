@@ -2804,7 +2804,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       estado.textContent = estadoTexto == null || estadoTexto === 'null' ? '' : String(estadoTexto);
       estado.style.cssText = 'font-size:11px;color:#10b981;margin-top:8px;';
       encabezado.appendChild(titulo);
-      if (menu) encabezado.appendChild(menu);
+      if (menu) {
+        menu.style.display = 'block';
+        encabezado.appendChild(menu);
+      }
       tarjeta.append(encabezado, img, estado);
       galeria.appendChild(tarjeta);
     }
