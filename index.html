@@ -258,9 +258,10 @@
         <label class="input-label">MOTOR VOCAL · A2E</label>
         <div class="card-item">
           <strong style="color:#fff;font-size:12px;">Tu voz clonada</strong>
-          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Pega aquí el ID de tu voz clonada de A2E. Se guarda solo en este navegador; no es la clave API.</p>
-          <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="ID de voz clonada (user_voice_id)" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
-          <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API de A2E permanece en el servidor y nunca se escribe aquí.</div>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi puede buscar en tu cuenta la voz clonada que ya está completada. No necesitas volver a entrenarla.</p>
+          <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="Se completará al verificar tu voz" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
+          <button class="btn-secondary" id="a2e-verify-voice-btn" type="button" style="margin-top:8px;" onclick="verificarVozA2E()">🔎 BUSCAR MI VOZ «SEC - KOFFI»</button>
+          <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API permanece en el servidor. Koffi usará el ID de registro correcto de A2E, no el Speaker ID copiado.</div>
           <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR TODOS LOS BLOQUES</button>
           <button class="btn-secondary" id="a2e-resume-btn" type="button" style="margin-top:8px;" onclick="generarLocucionA2E(true)">↻ REANUDAR / REINTENTAR BLOQUES FALLIDOS</button>
           <div id="a2e-progress" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Cuando la API esté configurada, Koffi generará y guardará cada bloque de hasta 900 caracteres.</div>
@@ -4338,6 +4339,33 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         }
         container.appendChild(card);
       });
+    }
+
+    async function verificarVozA2E() {
+      const button = document.getElementById('a2e-verify-voice-btn');
+      const input = document.getElementById('a2e-voice-id');
+      if (button) button.disabled = true;
+      a2eMostrarEstado('Consultando tus voces clonadas completadas en A2E…');
+      try {
+        const response = await fetch('/api/a2e-tts?voices=1', { headers: { 'Accept': 'application/json' } });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || result.msg || 'No se pudieron consultar las voces de A2E.');
+        const voices = Array.isArray(result.voices) ? result.voices : [];
+        const target = voices.find(v => String(v.name || '').trim().toLowerCase() === 'sec - koffi')
+          || voices.find(v => String(v.name || '').trim().toLowerCase() === 'sec - koffi'.replace(/\s+/g, ''));
+        if (!target) {
+          const names = voices.map(v => v.name).filter(Boolean);
+          throw new Error('A2E respondió, pero no aparece una voz llamada «sec - koffi». Voces completadas encontradas: ' + (names.join(', ') || 'ninguna') + '.');
+        }
+        if (!target.id) throw new Error('A2E encontró la voz, pero no devolvió su ID de registro.');
+        if (input) input.value = target.id;
+        localStorage.setItem('koffi-a2e-voice-id', target.id);
+        a2eMostrarEstado('✓ Voz encontrada: ' + target.name + ' (' + (target.language || 'idioma no indicado') + '). ID de registro verificado y guardado en este navegador. Ya puedes generar una prueba corta.');
+      } catch (error) {
+        a2eMostrarEstado('No se pudo verificar la voz: ' + (error.message || String(error)));
+      } finally {
+        if (button) button.disabled = false;
+      }
     }
 
     async function generarLocucionA2E(reanudar = false) {
