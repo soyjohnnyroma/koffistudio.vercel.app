@@ -19,6 +19,34 @@ function validAudioUrl(value) {
 
 module.exports = async function handler(req, res) {
   if (req.method === "GET") {
+    if (req.query && req.query.voices === "1") {
+      const token = process.env.A2E_API_TOKEN;
+      if (!token) return json(res, 503, { error: "Falta configurar A2E_API_TOKEN en el entorno Preview de Vercel." });
+      try {
+        const upstream = await fetch("https://api.a2e.ai/v1/userVoice/completedRecord", {
+          headers: { Authorization: "Bearer " + token, Accept: "application/json" }
+        });
+        const raw = await upstream.text();
+        let data;
+        try { data = JSON.parse(raw); } catch (_) { data = { msg: raw.slice(0, 300) }; }
+        if (!upstream.ok || data.code !== 0 || !Array.isArray(data.data)) {
+          return json(res, upstream.status >= 400 ? upstream.status : 502, {
+            error: data.msg || data.message || "No se pudieron consultar las voces completadas de A2E.",
+            trace_id: data.trace_id || null
+          });
+        }
+        const voices = data.data.map((voice) => ({
+          id: typeof voice._id === "string" ? voice._id : "",
+          name: typeof voice.name === "string" ? voice.name : "",
+          speaker_id: typeof voice.speaker_id === "string" ? voice.speaker_id : "",
+          language: typeof voice.language === "string" ? voice.language : (typeof voice.lang === "string" ? voice.lang : ""),
+          status: typeof voice.current_status === "string" ? voice.current_status : ""
+        })).filter((voice) => voice.id && voice.name);
+        return json(res, 200, { voices, trace_id: data.trace_id || null });
+      } catch (error) {
+        return json(res, 502, { error: "No se pudo consultar la biblioteca de voces de A2E.", detail: String(error.message || error) });
+      }
+    }
     const audioUrl = req.query && req.query.audio;
     if (!audioUrl || !validAudioUrl(audioUrl)) return json(res, 400, { error: "URL de audio no válida." });
     try {
