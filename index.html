@@ -3313,10 +3313,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
         coreRenderSelector();
       } catch (error) {
-        // No borrar el WAV: ante un fallo de vínculo, queda recuperable en el registro.
-        throw error;
+        // El WAV y su registro ya están guardados: informar el vínculo pendiente sin perder el archivo.
+        return { assetId, projectId, size: blob.size, durationSeconds: audioRecord.durationSeconds, linked: false, warning: error.message || String(error) };
       }
-      return { assetId, projectId, size: blob.size, durationSeconds: audioRecord.durationSeconds };
+      return { assetId, projectId, size: blob.size, durationSeconds: audioRecord.durationSeconds, linked: true };
     }
 
     async function obtenerAudioVozProduccion(assetId) {
@@ -4553,7 +4553,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           sampleRate: info.sampleRate, channels: info.channels, frames: info.frames,
           durationSeconds: info.durationSeconds, checksumSha256: checksum
         });
-        koffiVoiceStatus('koffi-voice-import-status', 'Audio guardado y vinculado a la producción. Duración: ' + info.durationSeconds.toFixed(2) + ' s · ' + info.sampleRate + ' Hz · ' + info.channels + ' canal(es).');
+        koffiVoiceStatus('koffi-voice-import-status', result.linked
+          ? 'Audio guardado y vinculado a la producción. Duración: ' + info.durationSeconds.toFixed(2) + ' s · ' + info.sampleRate + ' Hz · ' + info.channels + ' canal(es).'
+          : 'Audio guardado en el almacén local, pero falta vincularlo al proyecto: ' + (result.warning || 'producción activa diferente.'));
         document.getElementById('koffi-voice-wav').value = '';
         document.getElementById('koffi-voice-manifest').value = '';
         await koffiListarAudiosVoz();
