@@ -255,17 +255,27 @@
 
     <div id="tab-audio" class="tab-content">
       <div class="panel-box">
-        <label class="input-label">MOTOR VOCAL · A2E</label>
+        <label class="input-label">MOTOR VOCAL · CHATTERBOX LATAM</label>
         <div class="card-item">
-          <strong style="color:#fff;font-size:12px;">Tu voz clonada</strong>
-          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi puede buscar en tu cuenta la voz clonada que ya está completada. No necesitas volver a entrenarla.</p>
-          <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="Se completará al verificar tu voz" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
-          <button class="btn-secondary" id="a2e-verify-voice-btn" type="button" style="margin-top:8px;" onclick="verificarVozA2E()">🔎 BUSCAR MI VOZ «SEC - KOFFI»</button>
-          <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API permanece en el servidor. Koffi usará el ID de registro correcto de A2E, no el Speaker ID copiado.</div>
-          <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR TODOS LOS BLOQUES</button>
-          <button class="btn-secondary" id="a2e-resume-btn" type="button" style="margin-top:8px;" onclick="generarLocucionA2E(true)">↻ REANUDAR / REINTENTAR BLOQUES FALLIDOS</button>
-          <div id="a2e-progress" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Cuando la API esté configurada, Koffi generará y guardará cada bloque de hasta 900 caracteres.</div>
-          <div id="chunks-container" style="margin-top:10px;"></div>
+          <strong style="color:#fff;font-size:12px;">1. Preparar solicitud para KOFFI 05</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi exporta el guion confirmado y los identificadores de esta producción. La solicitud se lleva manualmente a Kaggle; no hay conexión automática entre ambos entornos.</p>
+          <button class="btn-main" id="koffi-voice-export-btn" type="button" style="margin-top:9px;" onclick="koffiExportarSolicitudVoz()">⬇ EXPORTAR SOLICITUD DE VOZ · JSON</button>
+          <div id="koffi-voice-export-status" style="font-size:11px;color:#a1a1aa;margin-top:8px;" aria-live="polite">Primero confirma el guion de esta producción.</div>
+        </div>
+        <div class="card-item">
+          <strong style="color:#fff;font-size:12px;">2. Importar resultado de KOFFI 05</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Selecciona el WAV generado y el manifiesto JSON correspondiente. Koffi comprobará producción, revisión, solicitud y datos internos del WAV antes de guardarlo.</p>
+          <label class="input-label" for="koffi-voice-wav" style="margin-top:9px;">Archivo de audio WAV</label>
+          <input id="koffi-voice-wav" type="file" accept=".wav,audio/wav,audio/x-wav" style="width:100%;margin-top:5px;color:#d4d4d8;font-size:11px;">
+          <label class="input-label" for="koffi-voice-manifest" style="margin-top:10px;">Manifiesto de resultado JSON</label>
+          <input id="koffi-voice-manifest" type="file" accept=".json,application/json" style="width:100%;margin-top:5px;color:#d4d4d8;font-size:11px;">
+          <button class="btn-main" id="koffi-voice-import-btn" type="button" style="margin-top:12px;" onclick="koffiImportarResultadoVoz()">✓ VALIDAR Y GUARDAR AUDIO</button>
+          <div id="koffi-voice-import-status" class="console-out" style="height:auto;min-height:58px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Aún no se ha importado ningún audio.</div>
+        </div>
+        <div class="card-item">
+          <strong style="color:#fff;font-size:12px;">Audio guardado en esta producción</strong>
+          <div id="koffi-voice-library" style="font-size:11px;color:#a1a1aa;margin-top:8px;">Se mostrará después de importar un resultado.</div>
+          <button class="btn-secondary" type="button" style="margin-top:8px;" onclick="koffiListarAudiosVoz()">↻ ACTUALIZAR AUDIOS</button>
         </div>
       </div>
     </div>
@@ -3323,12 +3333,20 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     async function eliminarRegistroRecurso(assetId) {
       if (!assetId) return false;
       const db = await abrirKoffiImageDB();
+      const registro = await new Promise((resolve, reject) => {
+        const tx = db.transaction('assetRegistry', 'readonly');
+        const req = tx.objectStore('assetRegistry').get(assetId);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error || new Error('No se pudo consultar el recurso.'));
+      });
+      const stores = registro?.storageStore === 'voiceAudio' ? ['assetRegistry', 'voiceAudio'] : ['assetRegistry'];
       await new Promise((resolve, reject) => {
-        const tx = db.transaction('assetRegistry', 'readwrite');
+        const tx = db.transaction(stores, 'readwrite');
         tx.objectStore('assetRegistry').delete(assetId);
+        if (registro?.storageStore === 'voiceAudio') tx.objectStore('voiceAudio').delete(registro.storageKey || assetId);
         tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error || new Error('No se pudo actualizar el registro de recursos.'));
-        tx.onabort = () => reject(tx.error || new Error('Se canceló la actualización del registro de recursos.'));
+        tx.onerror = () => reject(tx.error || new Error('No se pudo eliminar el recurso.'));
+        tx.onabort = () => reject(tx.error || new Error('Se canceló la eliminación del recurso.'));
       });
       return true;
     }
@@ -4422,6 +4440,160 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         }
         container.appendChild(card);
       });
+    }
+
+    // ===== PUENTE MANUAL KOFFI STUDIO ↔ KOFFI 05 / CHATTERBOX =====
+    const KOFFI_VOICE_REQUEST_KEY = 'koffi_chatterbox_pending_request_v1';
+
+    function koffiVoiceStatus(id, message, isError = false) {
+      const el = document.getElementById(id);
+      if (el) { el.textContent = message; el.style.color = isError ? '#fca5a5' : '#a1a1aa'; }
+    }
+
+    function koffiDescargarJSON(nombre, data) {
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = nombre; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function koffiExportarSolicitudVoz() {
+      try {
+        if (!coreStore || !coreActiveProjectId) throw new Error('Selecciona primero una producción.');
+        const project = coreStore.get(coreActiveProjectId);
+        const editorText = String(document.getElementById('script-console')?.value || '').trim();
+        const savedText = String(project?.script?.text || '').trim();
+        const revision = Number(project?.sourceRevision || 0);
+        if (!project || !revision || !savedText || !editorText) throw new Error('Esta producción todavía no tiene un guion guardado.');
+        if (editorText !== savedText) throw new Error('El texto del editor no coincide con el guion guardado. Guarda y confirma el guion antes de exportar.');
+        if (project.script?.status !== 'ready') throw new Error('Confirma primero el guion para fijar su revisión.');
+        const request = {
+          projectId: project.projectId,
+          requestId: (crypto.randomUUID ? crypto.randomUUID() : 'req-' + Date.now().toString(36)),
+          scriptRevision: revision,
+          text: savedText,
+          voiceProfileId: 'koffi_voice_sec_koffi_v1',
+          segmentationProfile: 'koffi05_rules_220_v1',
+          pauseConfig: {},
+          outputFormat: 'wav'
+        };
+        localStorage.setItem(KOFFI_VOICE_REQUEST_KEY, JSON.stringify(request));
+        koffiDescargarJSON('KOFFI_VOICE_REQUEST.json', request);
+        koffiVoiceStatus('koffi-voice-export-status', 'Solicitud exportada. Lleva KOFFI_VOICE_REQUEST.json al cuaderno KOFFI 05. requestId: ' + request.requestId);
+        return request;
+      } catch (error) {
+        koffiVoiceStatus('koffi-voice-export-status', error.message || String(error), true);
+        return null;
+      }
+    }
+
+    function koffiLeerWav(buffer) {
+      const view = new DataView(buffer);
+      if (buffer.byteLength < 44 || view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) {
+        throw new Error('El archivo seleccionado no tiene una cabecera WAV válida.');
+      }
+      let offset = 12, format = null, dataBytes = null;
+      while (offset + 8 <= view.byteLength) {
+        const id = String.fromCharCode(view.getUint8(offset), view.getUint8(offset+1), view.getUint8(offset+2), view.getUint8(offset+3));
+        const size = view.getUint32(offset + 4, true);
+        const start = offset + 8;
+        if (start + size > view.byteLength) throw new Error('La estructura WAV está incompleta.');
+        if (id === 'fmt ') {
+          if (size < 16) throw new Error('El bloque de formato WAV está incompleto.');
+          format = { audioFormat: view.getUint16(start, true), channels: view.getUint16(start+2, true), sampleRate: view.getUint32(start+4, true), blockAlign: view.getUint16(start+12, true), bitsPerSample: view.getUint16(start+14, true) };
+        } else if (id === 'data') dataBytes = size;
+        offset = start + size + (size % 2);
+      }
+      if (!format || dataBytes == null || !format.blockAlign || !format.sampleRate) throw new Error('No se encontraron los bloques fmt/data del WAV.');
+      const frames = Math.floor(dataBytes / format.blockAlign);
+      return { ...format, frames, durationSeconds: frames / format.sampleRate, dataBytes };
+    }
+
+    async function koffiImportarResultadoVoz() {
+      const button = document.getElementById('koffi-voice-import-btn');
+      if (button) button.disabled = true;
+      try {
+        if (!coreStore || !coreActiveProjectId) throw new Error('Selecciona la producción a la que pertenece este audio.');
+        const wav = document.getElementById('koffi-voice-wav')?.files?.[0];
+        const json = document.getElementById('koffi-voice-manifest')?.files?.[0];
+        if (!wav || !json) throw new Error('Selecciona tanto el WAV como su manifiesto JSON.');
+        const pendingRaw = localStorage.getItem(KOFFI_VOICE_REQUEST_KEY);
+        if (!pendingRaw) throw new Error('No encuentro la solicitud exportada en este navegador. Exporta de nuevo la solicitud desde esta producción.');
+        const request = JSON.parse(pendingRaw);
+        const manifest = JSON.parse(await json.text());
+        const project = coreStore.get(coreActiveProjectId);
+        if (!project || request.projectId !== project.projectId) throw new Error('La solicitud guardada no corresponde a la producción activa.');
+        if (Number(project.sourceRevision) !== Number(request.scriptRevision) || String(project.script?.text || '').trim() !== String(request.text || '').trim()) {
+          throw new Error('El guion cambió desde que se exportó la solicitud. No guardaré un audio de una revisión anterior.');
+        }
+        const checks = [
+          ['projectId', request.projectId], ['requestId', request.requestId], ['scriptRevision', request.scriptRevision]
+        ];
+        for (const [key, expected] of checks) if (String(manifest[key]) !== String(expected)) throw new Error('El manifiesto no coincide en ' + key + '.');
+        if (!['completed', 'success', 'ok'].includes(String(manifest.status || '').toLowerCase())) throw new Error('El manifiesto no indica una generación completada.');
+        if (manifest.audioFile && String(manifest.audioFile).split(/[\\/]/).pop() !== wav.name) throw new Error('El nombre del WAV no coincide con audioFile del manifiesto.');
+        if (wav.size !== Number(manifest.bytes)) throw new Error('El tamaño del WAV no coincide con los bytes declarados en el manifiesto.');
+        const buffer = await wav.arrayBuffer();
+        const info = koffiLeerWav(buffer);
+        if (Number(manifest.sampleRate) !== info.sampleRate || Number(manifest.channels) !== info.channels || Number(manifest.frames) !== info.frames) {
+          throw new Error('Los datos técnicos del WAV no coinciden con el manifiesto.');
+        }
+        if (Math.abs(Number(manifest.durationSeconds) - info.durationSeconds) > Math.max(0.08, 1 / info.sampleRate)) {
+          throw new Error('La duración declarada no coincide con la duración real del WAV.');
+        }
+        let checksum = '';
+        if (manifest.checksumSha256) {
+          const digest = await crypto.subtle.digest('SHA-256', buffer);
+          checksum = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+          if (checksum.toLowerCase() !== String(manifest.checksumSha256).toLowerCase()) throw new Error('La verificación SHA-256 del audio no coincide.');
+        }
+        const result = await guardarAudioVozProduccion(new Blob([buffer], { type: 'audio/wav' }), {
+          projectId: request.projectId, scriptRevision: request.scriptRevision, requestId: request.requestId,
+          sampleRate: info.sampleRate, channels: info.channels, frames: info.frames,
+          durationSeconds: info.durationSeconds, checksumSha256: checksum
+        });
+        koffiVoiceStatus('koffi-voice-import-status', 'Audio guardado y vinculado a la producción. Duración: ' + info.durationSeconds.toFixed(2) + ' s · ' + info.sampleRate + ' Hz · ' + info.channels + ' canal(es).');
+        document.getElementById('koffi-voice-wav').value = '';
+        document.getElementById('koffi-voice-manifest').value = '';
+        await koffiListarAudiosVoz();
+        return result;
+      } catch (error) {
+        koffiVoiceStatus('koffi-voice-import-status', error.message || String(error), true);
+        return null;
+      } finally { if (button) button.disabled = false; }
+    }
+
+    async function koffiListarAudiosVoz() {
+      const target = document.getElementById('koffi-voice-library');
+      if (!target) return;
+      try {
+        if (!coreActiveProjectId) { target.textContent = 'No hay una producción activa.'; return; }
+        const records = await listarRecursosProduccion(coreActiveProjectId, { type: 'voice-audio' });
+        if (!records.length) { target.textContent = 'Todavía no hay audios de voz guardados en esta producción.'; return; }
+        target.innerHTML = '';
+        for (const item of records) {
+          const row = document.createElement('div');
+          row.style.cssText = 'padding:9px 0;border-top:1px solid #27272a;display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;';
+          const detail = document.createElement('span');
+          detail.textContent = (Number(item.durationSeconds || 0).toFixed(2)) + ' s · ' + (item.sampleRate || '—') + ' Hz · revisión ' + item.scriptRevision;
+          const play = document.createElement('button');
+          play.type = 'button'; play.className = 'btn-secondary'; play.textContent = '▶ Escuchar';
+          play.onclick = async () => {
+            const saved = await obtenerAudioVozProduccion(item.assetId);
+            if (!saved?.blob) { koffiVoiceStatus('koffi-voice-import-status', 'No se pudo recuperar el archivo de audio.', true); return; }
+            const url = URL.createObjectURL(saved.blob);
+            const audio = new Audio(url);
+            audio.onended = () => URL.revokeObjectURL(url);
+            audio.onerror = () => URL.revokeObjectURL(url);
+            audio.controls = true;
+            const old = row.querySelector('audio');
+            if (old) old.remove();
+            row.appendChild(audio);
+          };
+          row.append(detail, play); target.appendChild(row);
+        }
+      } catch (error) { target.textContent = 'No se pudo cargar la biblioteca de voz: ' + (error.message || String(error)); }
     }
 
     async function verificarVozA2E() {
