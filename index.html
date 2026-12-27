@@ -3183,7 +3183,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       if (!('indexedDB' in window)) return Promise.reject(new Error('IndexedDB no está disponible.'));
       if (koffiImageDbPromise) return koffiImageDbPromise;
       koffiImageDbPromise = new Promise((resolve, reject) => {
-        const request = indexedDB.open('koffi_visual_assets_v1', 4);
+        const request = indexedDB.open('koffi_visual_assets_v1', 5);
         request.onupgradeneeded = () => {
           const db = request.result;
           if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'projectId' });
@@ -3200,6 +3200,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             store.createIndex('projectId', 'projectId', { unique: false });
             store.createIndex('sceneId', 'sceneId', { unique: false });
             store.createIndex('type', 'type', { unique: false });
+          }
+          if (!db.objectStoreNames.contains('voiceAudio')) {
+            const store = db.createObjectStore('voiceAudio', { keyPath: 'assetId' });
+            store.createIndex('projectId', 'projectId', { unique: false });
           }
         };
         request.onsuccess = () => {
@@ -3235,6 +3239,85 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         tx.onabort = () => reject(tx.error || new Error('Se canceló la actualización del registro común.'));
       });
       return true;
+    }
+
+    // ===== ALMACENAMIENTO DE AUDIO DE VOZ · CHATTERBOX =====
+    // El WAV se conserva como Blob; assetRegistry solo guarda sus metadatos.
+    async function guardarAudioVozProduccion(blob, metadata = {}) {
+      if (!(blob instanceof Blob) || !blob.size) throw new Error('El archivo de voz está vacío o no es válido.');
+      const projectId = String(metadata.projectId || coreActiveProjectId || '').trim();
+      const assetId = String(metadata.assetId || ('voice-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)))).trim();
+      if (!projectId || !assetId) throw new Error('Falta la producción o el identificador del audio.');
+      if (metadata.scriptRevision == null) throw new Error('Falta la revisión del guion asociada al audio.');
+      const db = await abrirKoffiImageDB();
+      const stamp = new Date().toISOString();
+      const audioRecord = {
+        assetId, projectId, blob, mimeType: blob.type || 'audio/wav',
+        size: blob.size, durationSeconds: Number(metadata.durationSeconds) || null,
+        sampleRate: Number(metadata.sampleRate) || null,
+        channels: Number(metadata.channels) || null,
+        frames: Number(metadata.frames) || null,
+        scriptRevision: Number(metadata.scriptRevision),
+        requestId: String(metadata.requestId || ''),
+        checksumSha256: String(metadata.checksumSha256 || ''),
+        createdAt: stamp
+      };
+      const registryRecord = {
+        assetId, projectId, sceneId: null, type: 'voice-audio',
+        storageStore: 'voiceAudio', storageKey: assetId,
+        mimeType: audioRecord.mimeType, size: blob.size, status: 'ready',
+        durationSeconds: audioRecord.durationSeconds, sampleRate: audioRecord.sampleRate,
+        channels: audioRecord.channels, frames: audioRecord.frames,
+        scriptRevision: audioRecord.scriptRevision, requestId: audioRecord.requestId,
+        checksumSha256: audioRecord.checksumSha256, createdAt: stamp, updatedAt: stamp
+      };
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(['voiceAudio', 'assetRegistry'], 'readwrite');
+        tx.objectStore('voiceAudio').put(audioRecord);
+        tx.objectStore('assetRegistry').put(registryRecord);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('No se pudo guardar el audio de voz.'));
+        tx.onabort = () => reject(tx.error || new Error('Se canceló el guardado del audio.'));
+      });
+      try {
+        if (!coreStore || !coreActiveProjectId || coreActiveProjectId !== projectId) {
+          throw new Error('La producción activa cambió. El audio se conservó, pero aún no se vinculó al proyecto.');
+        }
+        coreStore.update(projectId, project => {
+          project.assetIds = Array.isArray(project.assetIds) ? project.assetIds : [];
+          project.stages = project.stages || {};
+          project.stages.voice = project.stages.voice || { status: 'pending', assetIds: [] };
+          project.stages.voice.assetIds = Array.isArray(project.stages.voice.assetIds) ? project.stages.voice.assetIds : [];
+          if (!project.assetIds.includes(assetId)) project.assetIds.push(assetId);
+          if (!project.stages.voice.assetIds.includes(assetId)) project.stages.voice.assetIds.push(assetId);
+          project.stages.voice.status = 'completed';
+          project.stages.voice.updatedAt = stamp;
+          project.stages.voice.lastRun = {
+            ...(project.stages.voice.lastRun || {}),
+            assetId, requestId: audioRecord.requestId,
+            scriptRevision: audioRecord.scriptRevision,
+            durationSeconds: audioRecord.durationSeconds,
+            importedAt: stamp, status: 'completed'
+          };
+          project.currentStage = 'voice';
+        });
+        coreRenderSelector();
+      } catch (error) {
+        // No borrar el WAV: ante un fallo de vínculo, queda recuperable en el registro.
+        throw error;
+      }
+      return { assetId, projectId, size: blob.size, durationSeconds: audioRecord.durationSeconds };
+    }
+
+    async function obtenerAudioVozProduccion(assetId) {
+      if (!assetId) return null;
+      const db = await abrirKoffiImageDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('voiceAudio', 'readonly');
+        const request = tx.objectStore('voiceAudio').get(assetId);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error('No se pudo recuperar el audio de voz.'));
+      });
     }
 
     async function eliminarRegistroRecurso(assetId) {
