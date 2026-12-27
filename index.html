@@ -4471,7 +4471,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const request = {
           projectId: project.projectId,
           requestId: (crypto.randomUUID ? crypto.randomUUID() : 'req-' + Date.now().toString(36)),
-          scriptRevision: revision,
+          scriptRevision: String(revision),
           text: savedText,
           voiceProfileId: 'koffi_voice_sec_koffi_v1',
           segmentationProfile: 'koffi05_rules_220_v1',
