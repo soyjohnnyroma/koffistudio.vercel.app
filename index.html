@@ -218,9 +218,9 @@
             <option value="flux">⚡ FLUX.2 Klein 4B · Cloudflare Workers AI</option>
           </select>
 
-          <label class="input-label">Prompt Visual:</label>
+          <label class="input-label">Idea visual adicional (opcional):</label>
           <textarea id="img-prompt" class="input-field" rows="4" placeholder="Opcional: describe una idea. Si lo dejas vacío, Koffi Studio creará una propuesta visual según el nicho y el formato."></textarea>
-          <p class="nota" style="margin-top:5px;">La idea es opcional. En Ser Estoico, al preparar una escena, su dirección narrativa es la fuente única de contenido; este campo no se concatena para evitar duplicados. Ajusta la escena desde su dirección.</p>
+          <p class="nota" style="margin-top:5px;">Este campo no es el prompt de la escena: es solo una idea adicional. Al pulsar “USAR EN GENERADOR”, Koffi toma la dirección de esa escena y prepara automáticamente el prompt técnico, que verás más abajo. No necesitas copiar ni pegar.</p>
           <label style="display:flex; gap:6px; align-items:center; font-size:11px; color:#a1a1aa; margin-top:8px;"><input type="checkbox" id="img-use-style" checked> <span id="img-style-label">Aplicar estilo activo</span></label>
 
           <label class="input-label" for="img-test-scene" style="margin-top:10px;">Escena para prueba individual:</label>
@@ -228,7 +228,7 @@
             <option value="">Primero crea las escenas en la pestaña 2</option>
           </select>
           <button class="btn-secondary" id="btn-prepare-visual" style="margin-top:4px;" onclick="prepararDireccionVisual()">🧭 PREPARAR ESTA ESCENA</button>
-          <p id="img-brief-status" class="nota" style="margin:4px 0 8px;">La preparación y validación se realizan automáticamente para cada escena. Puedes revisar los prompts si lo deseas, pero no es necesario aprobarlos uno por uno.</p>
+          <p id="img-brief-status" class="nota" style="margin:4px 0 8px;">Aquí aparecerá la escena seleccionada y su propuesta visual. Después podrás revisar el prompt técnico y renderizar solo esa escena.</p>
           <button class="btn-main" id="btn-render-batch" style="margin-top:4px;" onclick="generarLoteImagenes()">🎬 GENERAR TODAS LAS IMÁGENES</button>
           <button class="btn-secondary" id="btn-render-visual" style="margin-top:8px;display:none;" onclick="generarImagen()" disabled>🎨 RENDERIZAR UNA PROPUESTA</button>
           <details id="img-brief-details" style="margin-top:10px;">
@@ -1048,7 +1048,7 @@
         const render = document.getElementById('btn-render-visual');
         if (preview) preview.textContent = lineas.join('\n');
         if (details) details.open = true;
-        if (estado) estado.textContent = '✓ Propuesta preparada. El texto técnico visible es exactamente el que recibirá FLUX.';
+        if (estado) estado.textContent = `✓ Escena ${indiceEscena + 1} preparada. El prompt técnico visible es exactamente el que recibirá FLUX.`;
         if (render) { render.style.display = 'inline-block'; render.disabled = false; render.textContent = '🎨 RENDERIZAR ESTA PROPUESTA'; }
       } catch (error) {
         const mensaje = error?.message || String(error || 'Error desconocido');
@@ -2625,9 +2625,13 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       invalidarBriefVisual('La escena seleccionada cambió.');
       programarGuardado();
       openTab('tab-imagenes', document.querySelectorAll('.tab-btn')[2]);
-      // Prepara automáticamente el brief de la escena elegida; no mezcla su dirección
-      // con el campo opcional de idea global ni altera el flujo de generación por lotes.
+      // Prepara automáticamente la escena elegida sin copiar su texto al campo de idea adicional.
       prepararDireccionVisual();
+      // Lleva la vista al brief ya preparado para que el usuario vea qué escena va a renderizar.
+      requestAnimationFrame(() => {
+        const destino = document.getElementById('img-brief-details');
+        if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     }
 
     function renderizarEscenas(escenas, ratio, contexto, modelo, objetivo) {
