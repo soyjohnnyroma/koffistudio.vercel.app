@@ -10,17 +10,21 @@ from threading import Lock, Thread
 from contextlib import suppress
 from uuid import uuid4
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, List
 import secrets
 import subprocess
 import time
 import re
 import os
+import shutil
+import tempfile
+import math
+import textwrap
 
 import requests
 import torch
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
@@ -175,6 +179,135 @@ def chatterbox_generate(
         )
     finally:
         KOFFI_CHATTERBOX_LOCK.release()
+
+
+@app_chatterbox.post("/render")
+async def chatterbox_render_video(
+    images: List[UploadFile] = File(...),
+    audio: UploadFile = File(...),
+    script: str = Form(...),
+    projectId: str = Form("koffi-personal-production"),
+    aspectRatio: str = Form("9:16"),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Render automático vertical: imágenes elegidas + WAV + subtítulos estimados."""
+    esperado = "Bearer " + KOFFI_CHATTERBOX_TOKEN
+    if not authorization or not secrets.compare_digest(authorization, esperado):
+        raise HTTPException(status_code=401, detail="Credencial de KOFFI no válida.")
+    if aspectRatio != "9:16":
+        raise HTTPException(status_code=400, detail="R1 admite únicamente formato vertical 9:16.")
+    if not 1 <= len(images) <= 18:
+        raise HTTPException(status_code=400, detail="Selecciona entre 1 y 18 imágenes.")
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise HTTPException(status_code=503, detail="FFmpeg/FFprobe no están disponibles en este runtime de Kaggle.")
+    work = Path(tempfile.mkdtemp(prefix="koffi_render_"))
+    try:
+        audio_path = work / "voice.wav"
+        audio_bytes = await audio.read()
+        if len(audio_bytes) < 44 or len(audio_bytes) > 120 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="El WAV está vacío o supera 120 MB.")
+        audio_path.write_bytes(audio_bytes)
+        probe = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+            capture_output=True, text=True, timeout=30
+        )
+        if probe.returncode != 0:
+            raise HTTPException(status_code=400, detail="No se pudo leer la duración del WAV.")
+        total_duration = float(probe.stdout.strip())
+        if not math.isfinite(total_duration) or total_duration <= 0 or total_duration > 3600:
+            raise HTTPException(status_code=400, detail="Duración de audio no válida (máximo 60 minutos).")
+        image_paths = []
+        for index, upload in enumerate(images):
+            data = await upload.read()
+            if not data or len(data) > 30 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail=f"Imagen {index+1} vacía o superior a 30 MB.")
+            suffix = ".jpg" if (upload.content_type or "").lower() in ("image/jpeg","image/jpg") else ".png"
+            path = work / f"image_{index:02d}{suffix}"
+            path.write_bytes(data)
+            image_paths.append(path)
+        segment_duration = total_duration / len(image_paths)
+        segments = []
+        for index, image_path in enumerate(image_paths):
+            segment = work / f"segment_{index:02d}.mp4"
+            duration = segment_duration if index < len(image_paths)-1 else total_duration - segment_duration*(len(image_paths)-1)
+            frames = max(1, int(math.ceil(duration * 30)))
+            vf = (
+                "scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,"
+                "zoompan=z='min(zoom+0.00045,1.07)':"
+                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"d=1:s=1080x1920:fps=30,trim=duration={duration:.4f},setpts=PTS-STARTPTS,format=yuv420p"
+            )
+            command = [
+                ffmpeg, "-y", "-loop", "1", "-framerate", "30", "-i", str(image_path),
+                "-t", f"{duration:.4f}", "-vf", vf, "-an", "-c:v", "libx264",
+                "-preset", "veryfast", "-crf", "24", "-r", "30", str(segment)
+            ]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=max(180, int(duration*30)))
+            if result.returncode != 0 or not segment.is_file():
+                raise RuntimeError("FFmpeg no pudo procesar la escena " + str(index+1) + ": " + result.stderr[-700:])
+            segments.append(segment)
+        concat_file = work / "concat.txt"
+        concat_file.write_text("".join("file '" + str(path).replace("'","'\\''") + "'\n" for path in segments), encoding="utf-8")
+        silent_video = work / "joined.mp4"
+        join = subprocess.run(
+            [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(silent_video)],
+            capture_output=True, text=True, timeout=180
+        )
+        if join.returncode != 0:
+            raise RuntimeError("No se pudieron unir las escenas: " + join.stderr[-700:])
+        # Subtítulos automáticos de primera versión: fragmentos del guion distribuidos
+        # proporcionalmente sobre la duración medida del audio. No equivalen a ASR Whisper.
+        sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", script.strip()) if x.strip()]
+        chunks = []
+        for sentence in sentences:
+            words = sentence.split()
+            for start in range(0, len(words), 7):
+                chunks.append(" ".join(words[start:start+7]))
+        if not chunks:
+            chunks = ["Ser Estoico"]
+        weights = [max(1, len(x.split())) for x in chunks]
+        weight_total = sum(weights)
+        def stamp(value):
+            millis = max(0, int(round(value*1000)))
+            h, rem = divmod(millis, 3600000); m, rem = divmod(rem, 60000); sec, ms = divmod(rem, 1000)
+            return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+        cursor = 0.0
+        srt_lines = []
+        for idx, (chunk, weight) in enumerate(zip(chunks, weights), 1):
+            start_time = cursor
+            end_time = total_duration if idx == len(chunks) else cursor + total_duration * weight / weight_total
+            srt_lines.extend([str(idx), f"{stamp(start_time)} --> {stamp(end_time)}", textwrap.fill(chunk, 34), ""])
+            cursor = end_time
+        srt_path = work / "subtitles.srt"
+        srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
+        output_path = work / "KOFFI_VIDEO_9x16.mp4"
+        filters = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20)
+        has_subtitles = " subtitles " in filters.stdout or " subtitles " in filters.stderr
+        if has_subtitles:
+            subtitle_filter = "subtitles=" + str(srt_path).replace("\\", "/").replace(":", "\\:")
+            subtitle_filter += ":force_style='FontName=Arial,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=5,MarginV=0'"
+            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-vf", subtitle_filter, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
+        else:
+            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
+        final = subprocess.run(final_cmd, capture_output=True, text=True, timeout=max(300, int(total_duration*40)))
+        if final.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 2048:
+            raise RuntimeError("Falló la exportación MP4: " + final.stderr[-1000:])
+        return FileResponse(
+            path=str(output_path), media_type="video/mp4",
+            filename="KOFFI_" + re.sub(r"[^a-zA-Z0-9_-]", "_", projectId)[:40] + "_VIDEO_9x16.mp4",
+            headers={"X-Koffi-Render-Scenes": str(len(images)), "X-Koffi-Render-Duration": f"{total_duration:.2f}", "X-Koffi-Subtitles": "estimated" if has_subtitles else "not-burned"},
+            background=BackgroundTask(shutil.rmtree, str(work), True),
+        )
+    except HTTPException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    except Exception as error:
+        shutil.rmtree(work, ignore_errors=True)
+        raise HTTPException(status_code=500, detail="Falló el renderizado: " + str(error)[:1200])
+
 
 # 4. Iniciar el servidor local de Kaggle.
 with suppress(Exception):
