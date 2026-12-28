@@ -259,17 +259,19 @@
 
     <div id="tab-audio" class="tab-content">
       <div class="panel-box">
-        <label class="input-label">MOTOR VOCAL · A2E</label>
+        <label class="input-label">MOTOR VOCAL · CHATTERBOX LATAM</label>
         <div class="card-item">
-          <strong style="color:#fff;font-size:12px;">Tu voz clonada</strong>
-          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi puede buscar en tu cuenta la voz clonada que ya está completada. No necesitas volver a entrenarla.</p>
-          <input id="a2e-voice-id" type="text" autocomplete="off" placeholder="Se completará al verificar tu voz" style="width:100%;margin-top:8px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
-          <button class="btn-secondary" id="a2e-verify-voice-btn" type="button" style="margin-top:8px;" onclick="verificarVozA2E()">🔎 BUSCAR MI VOZ «SEC - KOFFI»</button>
-          <div style="font-size:10px;color:#71717a;margin-top:6px;">La clave API permanece en el servidor. Koffi usará el ID de registro correcto de A2E, no el Speaker ID copiado.</div>
-          <button class="btn-main" id="a2e-generate-btn" type="button" style="margin-top:10px;" onclick="generarLocucionA2E()">🎙️ GENERAR TODOS LOS BLOQUES</button>
-          <button class="btn-secondary" id="a2e-resume-btn" type="button" style="margin-top:8px;" onclick="generarLocucionA2E(true)">↻ REANUDAR / REINTENTAR BLOQUES FALLIDOS</button>
-          <div id="a2e-progress" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Cuando la API esté configurada, Koffi generará y guardará cada bloque de hasta 900 caracteres.</div>
-          <div id="chunks-container" style="margin-top:10px;"></div>
+          <strong style="color:#fff;font-size:12px;">Tu voz SEC-KOFFI · Chatterbox LATAM</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Generación segmentada R6.1 con tu referencia vocal. El motor se ejecuta en KOFFI 05 (Kaggle); mantén esa sesión activa mientras generas.</p>
+          <label class="input-label" for="koffi-chatterbox-url" style="margin-top:10px;">Dirección del motor (URL HTTPS)</label>
+          <input id="koffi-chatterbox-url" type="url" autocomplete="url" placeholder="https://....trycloudflare.com" style="width:100%;margin-top:6px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
+          <label class="input-label" for="koffi-chatterbox-token" style="margin-top:10px;">Token privado de conexión</label>
+          <input id="koffi-chatterbox-token" type="password" autocomplete="off" placeholder="Token mostrado por KOFFI 05" style="width:100%;margin-top:6px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
+          <button class="btn-secondary" id="koffi-chatterbox-connect" type="button" style="margin-top:10px;" onclick="koffiChatterboxConnect()">🔌 GUARDAR Y PROBAR CONEXIÓN</button>
+          <div id="koffi-chatterbox-status" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Conecta el motor de KOFFI 05 para habilitar la generación.</div>
+          <button class="btn-main" id="koffi-chatterbox-generate" type="button" style="margin-top:10px;" onclick="koffiChatterboxGenerate()" disabled>🎙️ GENERAR LOCUCIÓN CON CHATTERBOX</button>
+          <div id="koffi-chatterbox-result" style="margin-top:12px;" aria-live="polite"></div>
+          <p style="font-size:10px;color:#71717a;margin-top:10px;">La dirección y el token se guardan únicamente en este navegador. El audio generado se conserva en el almacenamiento local del dispositivo cuando IndexedDB está disponible.</p>
         </div>
       </div>
     </div>
@@ -4694,5 +4696,220 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       estadoGuardado('⚠️ Inicialización parcial. Revisa el estado de producción y la consola.', true);
     }
   </script>
+  <script>
+  (function () {
+    'use strict';
+    const URL_KEY = 'koffi-chatterbox-url-v1';
+    const TOKEN_KEY = 'koffi-chatterbox-token-v1';
+    const DB_NAME = 'koffi_studio_chatterbox_audio_v1';
+    const DB_STORE = 'audio';
+    let activeAudioUrl = null;
+    let connected = false;
+
+    function el(id) { return document.getElementById(id); }
+    function status(message) {
+      const node = el('koffi-chatterbox-status');
+      if (node) node.textContent = message;
+    }
+    function connectionValues() {
+      const url = (el('koffi-chatterbox-url')?.value || '').trim().replace(/\\/+$/, '');
+      const token = (el('koffi-chatterbox-token')?.value || '').trim();
+      return { url, token };
+    }
+    function projectInfo() {
+      let project = null;
+      try {
+        if (window.KoffiCoreProjectStore && typeof window.KoffiCoreProjectStore.getActive === 'function') {
+          project = window.KoffiCoreProjectStore.getActive();
+        }
+      } catch (_) {}
+      return {
+        projectId: project?.projectId || 'koffi-personal-production',
+        scriptRevision: String(project?.revision || ('revision-' + Date.now()))
+      };
+    }
+    async function openAudioDB() {
+      if (!('indexedDB' in window)) throw new Error('IndexedDB no está disponible en este navegador.');
+      return await new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE, { keyPath: 'id' });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacenamiento de audio.'));
+      });
+    }
+    async function saveAudio(blob, metadata) {
+      const db = await openAudioDB();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(DB_STORE, 'readwrite');
+          tx.objectStore(DB_STORE).put({ ...metadata, blob });
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('No se pudo guardar el audio.'));
+          tx.onabort = () => reject(tx.error || new Error('Se canceló el guardado del audio.'));
+        });
+      } finally { db.close(); }
+    }
+    async function latestAudio() {
+      const db = await openAudioDB();
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(DB_STORE, 'readonly');
+          const request = tx.objectStore(DB_STORE).getAll();
+          request.onsuccess = () => {
+            const rows = (request.result || []).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+            resolve(rows[0] || null);
+          };
+          request.onerror = () => reject(request.error || new Error('No se pudo recuperar el audio.'));
+        });
+      } finally { db.close(); }
+    }
+    function showAudio(blob, filename, details) {
+      const container = el('koffi-chatterbox-result');
+      if (!container) return;
+      if (activeAudioUrl) URL.revokeObjectURL(activeAudioUrl);
+      activeAudioUrl = URL.createObjectURL(blob);
+      container.replaceChildren();
+      const title = document.createElement('div');
+      title.style.cssText = 'font-size:11px;color:#10b981;font-weight:700;margin-bottom:7px;';
+      title.textContent = '✓ LOCUCIÓN CHATTERBOX DISPONIBLE';
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'metadata';
+      audio.src = activeAudioUrl;
+      audio.style.cssText = 'width:100%;margin-top:4px;';
+      const link = document.createElement('a');
+      link.href = activeAudioUrl;
+      link.download = filename || 'KOFFI_Chatterbox_SEC-KOFFI.wav';
+      link.textContent = '⬇ DESCARGAR AUDIO WAV';
+      link.style.cssText = 'display:inline-block;color:#10b981;font-size:11px;margin-top:9px;';
+      const meta = document.createElement('p');
+      meta.style.cssText = 'font-size:10px;color:#a1a1aa;margin-top:8px;white-space:pre-wrap;';
+      meta.textContent = details || '';
+      container.append(title, audio, link, meta);
+    }
+    async function restoreAudio() {
+      try {
+        const row = await latestAudio();
+        if (row?.blob) {
+          showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString());
+        }
+      } catch (_) {}
+    }
+    window.koffiChatterboxConnect = async function () {
+      const { url, token } = connectionValues();
+      const button = el('koffi-chatterbox-connect');
+      const generate = el('koffi-chatterbox-generate');
+      if (!/^https:\\/\\//i.test(url) || !token) {
+        connected = false;
+        if (generate) generate.disabled = true;
+        status('Introduce la URL HTTPS y el token que muestra KOFFI 05.');
+        return;
+      }
+      if (button) button.disabled = true;
+      status('Comprobando conexión con Chatterbox LATAM…');
+      try {
+        const response = await fetch(url + '/health', {
+          method: 'GET',
+          headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
+          cache: 'no-store'
+        });
+        const data = await response.json();
+        if (!response.ok || data.status !== 'ready' || !data.voice_reference_prepared) {
+          throw new Error(data.detail || 'El motor no está listo o la referencia vocal no está preparada.');
+        }
+        localStorage.setItem(URL_KEY, url);
+        localStorage.setItem(TOKEN_KEY, token);
+        connected = true;
+        if (generate) generate.disabled = false;
+        status('✓ CHATTERBOX CONECTADO\nModelo: activo\nReferencia SEC-KOFFI: preparada\nGPU: ' + (data.gpu_available ? 'disponible' : 'no detectada') + '\nFrecuencia: ' + data.sample_rate + ' Hz\nSegmentación: R6.1 / 220 caracteres.');
+      } catch (error) {
+        connected = false;
+        if (generate) generate.disabled = true;
+        status('No se pudo conectar con Chatterbox: ' + (error.message || String(error)) + '\nComprueba que KOFFI 05 siga activo y que la URL y el token sean los de esta sesión.');
+      } finally { if (button) button.disabled = false; }
+    };
+    window.koffiChatterboxGenerate = async function () {
+      const { url, token } = connectionValues();
+      const script = el('script-console');
+      const text = script ? String(script.value || '').trim() : '';
+      const button = el('koffi-chatterbox-generate');
+      if (!connected || !url || !token) {
+        status('Primero conecta Chatterbox.');
+        return;
+      }
+      if (text.length < 1) {
+        status('No hay texto de guion disponible en la pestaña 1.');
+        return;
+      }
+      const ids = projectInfo();
+      const requestId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('koffi-' + Date.now());
+      const payload = {
+        projectId: ids.projectId,
+        requestId,
+        scriptRevision: ids.scriptRevision,
+        text,
+        voiceProfileId: 'koffi_voice_sec_koffi_v1',
+        segmentationProfile: 'koffi05_rules_220_v1',
+        pauseConfig: {},
+        outputFormat: 'wav'
+      };
+      if (button) button.disabled = true;
+      status('Generando con Chatterbox LATAM…\nEl texto se segmenta con R6.1 y se procesa en KOFFI 05. Mantén Kaggle abierto.');
+      try {
+        const response = await fetch(url + '/generate', {
+          method: 'POST',
+          headers: {
+            'Authorization': 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            'Accept': 'audio/wav'
+          },
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+          let message = 'El motor devolvió HTTP ' + response.status + '.';
+          try { const data = await response.json(); message = data.detail || data.error || message; } catch (_) {}
+          throw new Error(message);
+        }
+        const blob = await response.blob();
+        if (!blob.size || (blob.type && !blob.type.toLowerCase().includes('audio') && !blob.type.toLowerCase().includes('octet-stream'))) {
+          throw new Error('La respuesta no contiene un WAV válido.');
+        }
+        const filename = 'KOFFI_' + ids.projectId.replace(/[^a-z0-9_-]/gi, '_').slice(0, 48) + '_SEC-KOFFI.wav';
+        let saved = false;
+        try {
+          await saveAudio(blob, {
+            id: requestId,
+            projectId: ids.projectId,
+            scriptRevision: ids.scriptRevision,
+            requestId,
+            filename,
+            createdAt: new Date().toISOString(),
+            mimeType: blob.type || 'audio/wav'
+          });
+          saved = true;
+        } catch (storageError) {
+          console.warn('KOFFI: no se pudo persistir el WAV en IndexedDB:', storageError);
+        }
+        showAudio(blob, filename, 'Solicitud: ' + requestId + '\n' + (saved ? 'Guardado local: confirmado.' : 'Guardado local: no disponible; descarga el WAV para conservarlo.'));
+        status('✓ GENERACIÓN COMPLETADA CON CHATTERBOX LATAM.\nAudio: ' + (saved ? 'guardado en este dispositivo' : 'listo para descargar') + '.');
+      } catch (error) {
+        status('La generación no se completó: ' + (error.message || String(error)));
+      } finally {
+        if (button) button.disabled = false;
+      }
+    };
+    window.addEventListener('DOMContentLoaded', function () {
+      const savedUrl = localStorage.getItem(URL_KEY);
+      const savedToken = localStorage.getItem(TOKEN_KEY);
+      if (savedUrl && el('koffi-chatterbox-url')) el('koffi-chatterbox-url').value = savedUrl;
+      if (savedToken && el('koffi-chatterbox-token')) el('koffi-chatterbox-token').value = savedToken;
+      restoreAudio();
+    });
+  })();
+  </script>
+
 </body>
 </html>
