@@ -2659,18 +2659,37 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       const selector = document.getElementById('img-test-scene');
       const entrada = document.getElementById('img-prompt');
       const indice = escenasGuardadas.indexOf(escena);
-      if (selector && indice >= 0) selector.value = escena.sceneId || String(indice);
+      const sceneId = indice >= 0 ? (escena.sceneId || String(indice)) : '';
+      const esEstoicismo = (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica';
+      if (selector && sceneId) selector.value = sceneId;
       if (entrada) {
-        const direccion = obtenerDireccionFuenteEscena(escena, (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica');
+        const direccion = obtenerDireccionFuenteEscena(escena, esEstoicismo);
         if (entrada.value.trim() && entrada.value.trim().toLowerCase() === String(direccion || '').trim().toLowerCase()) entrada.value = '';
       }
       if (ratio) document.getElementById('img-ratio').value = ratio;
+
+      // En Ser Estoico, la Novela Gráfica Europea es el estilo fijo.
+      // Reafirmarlo aquí evita que la navegación entre pestañas deje la tarjeta visual desmarcada.
+      if (esEstoicismo) elegirEstilo(4);
+
       invalidarBriefVisual('La escena seleccionada cambió.');
-      programarGuardado();
+
+      // Guardar la escena elegida de forma síncrona antes de preparar el brief.
+      // Así, una reconstrucción del selector o un cambio de pestaña no puede
+      // dejar persistida la selección anterior ni devolverla a la escena 1.
+      clearTimeout(saveTimer);
+      guardarProyecto();
+
       openTab('tab-imagenes', document.querySelectorAll('.tab-btn')[2]);
-      // Prepara automáticamente la escena elegida sin copiar su texto al campo de idea adicional.
       prepararDireccionVisual();
-      // Lleva la vista al brief ya preparado para que el usuario vea qué escena va a renderizar.
+
+      // Reafirmar y guardar la selección después de preparar la dirección visual.
+      if (selector && sceneId && Array.from(selector.options).some(option => option.value === sceneId)) {
+        selector.value = sceneId;
+      }
+      clearTimeout(saveTimer);
+      guardarProyecto();
+
       requestAnimationFrame(() => {
         const destino = document.getElementById('img-brief-details');
         if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
