@@ -969,7 +969,7 @@
         scriptReady: (guion?.value || '').trim().length >= 200,
         script: guion?.value || '',
         scenes: escenasGuardadas,
-        styleIndex: estiloActual,
+        styleIndex: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? 4 : estiloActual,
         styleEnabled: Boolean(document.getElementById('img-use-style')?.checked),
         userDirection: document.getElementById('img-prompt')?.value || ''
       });
@@ -1765,6 +1765,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       const aplicarEstilo = document.getElementById('img-use-style');
       if (aplicarEstilo) aplicarEstilo.checked = typeof ws.styleEnabled === 'boolean' ? ws.styleEnabled : true;
       if (Number.isInteger(ws.styleIndex) && ws.styleIndex >= 0 && ws.styleIndex < ESTILOS.length) estiloActual = ws.styleIndex;
+      // En Ser Estoico el estilo de marca prevalece sobre cualquier valor antiguo guardado.
+      if ((project.context?.niche || '') === 'Estoicismo y Filosofía Práctica') estiloActual = 4;
       escenasGuardadas = coreEscenasConMetadatos(project.scenes?.items || [], project.sourceRevision || 1);
       avance = project.script?.generation?.avance || null;
       guionListo = project.script?.generation?.guionListo || null;
@@ -2688,22 +2690,26 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       guardarProyecto();
 
       openTab('tab-imagenes', document.querySelectorAll('.tab-btn')[2]);
-      prepararDireccionVisual();
 
-      // Reafirmar y guardar la selección después de preparar la dirección visual.
+      // La navegación solo selecciona y muestra la escena. No debe preparar
+      // automáticamente el brief ni abrir el bloque técnico inferior.
+      // La preparación queda bajo control explícito del botón correspondiente.
       if (selector && sceneId && Array.from(selector.options).some(option => option.value === sceneId)) {
         selector.value = sceneId;
       }
       clearTimeout(saveTimer);
       guardarProyecto();
 
-      requestAnimationFrame(() => {
-        // Enfocar el panel de selección de escenas, no la galería ni
-        // el detalle técnico que aparece más abajo en el generador.
-        const selector = document.getElementById('img-test-scene');
-        const destino = selector?.closest('label') || selector;
-        if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
+      // Esperar a que el cambio de pestaña termine de maquetarse antes de enfocar
+      // el selector; así no gana el desplazamiento el detalle técnico o la galería.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const panel = document.getElementById('tab-imagenes');
+        const destino = document.getElementById('img-test-scene');
+        if (panel && destino) {
+          const top = destino.getBoundingClientRect().top + window.scrollY - 105;
+          window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        }
+      }));
     }
 
     function renderizarEscenas(escenas, ratio, contexto, modelo, objetivo) {
