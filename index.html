@@ -996,7 +996,10 @@
         el.addEventListener('input', () => invalidarBriefVisual('La propuesta anterior quedó desactualizada.'));
         el.addEventListener('change', () => {
         invalidarBriefVisual('La propuesta anterior quedó desactualizada.');
-        if (id === 'img-use-style' || id === 'img-test-scene') programarGuardado();
+        if (id === 'img-test-scene') {
+          escenaSeleccionadaGeneradorId = el.value || '';
+          programarGuardado();
+        } else if (id === 'img-use-style') programarGuardado();
       });
       });
     }
@@ -1084,6 +1087,8 @@
     }
 
     let estiloActual = 4;
+    // Estado canónico de la escena del generador.
+    let escenaSeleccionadaGeneradorId = '';
     let temaAuto = false;
 
     // ===== INTERFAZ =====
@@ -1793,8 +1798,12 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         if (container) container.innerHTML = '';
       }
       const selectorEscena = document.getElementById('img-test-scene');
-      if (selectorEscena && ws.selectedSceneId && Array.from(selectorEscena.options).some(option => option.value === ws.selectedSceneId)) {
-        selectorEscena.value = ws.selectedSceneId;
+      escenaSeleccionadaGeneradorId = String(ws.selectedSceneId || '');
+      if (selectorEscena && escenaSeleccionadaGeneradorId && Array.from(selectorEscena.options).some(option => option.value === escenaSeleccionadaGeneradorId)) {
+        selectorEscena.value = escenaSeleccionadaGeneradorId;
+      } else if (selectorEscena?.options.length) {
+        selectorEscena.selectedIndex = 0;
+        escenaSeleccionadaGeneradorId = selectorEscena.value;
       }
       coreRestoring = false;
       coreRenderSelector();
@@ -1854,7 +1863,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             imageRatio: document.getElementById('img-ratio')?.value || '16:9',
             styleIndex: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? 4 : estiloActual,
             styleEnabled: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? true : Boolean(document.getElementById('img-use-style')?.checked),
-            selectedSceneId: document.getElementById('img-test-scene')?.value || ''
+            selectedSceneId: document.getElementById('img-test-scene')?.value || escenaSeleccionadaGeneradorId || ''
           };
           const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
             editorText.trim() === guionListo.capitulos.join('\n\n').trim());
@@ -2508,6 +2517,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       if (!selector) return;
       const seleccionAnterior = selector.value;
       const lista = Array.isArray(escenas) ? escenas : [];
+      const seleccionPreferida = escenaSeleccionadaGeneradorId || seleccionAnterior;
       selector.innerHTML = '';
       lista.forEach((escena, indice) => {
         const opcion = document.createElement('option');
@@ -2524,8 +2534,15 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         selector.appendChild(opcion);
       });
       selector.disabled = !lista.length;
-      if (lista.some((escena, indice) => (escena.sceneId || String(indice)) === seleccionAnterior)) {
-        selector.value = seleccionAnterior;
+      const seleccionValida = lista.some((escena, indice) => (escena.sceneId || String(indice)) === seleccionPreferida);
+      if (seleccionValida) {
+        selector.value = seleccionPreferida;
+        escenaSeleccionadaGeneradorId = seleccionPreferida;
+      } else if (lista.length) {
+        selector.selectedIndex = 0;
+        escenaSeleccionadaGeneradorId = selector.value;
+      } else {
+        escenaSeleccionadaGeneradorId = '';
       }
     }
 
@@ -2681,6 +2698,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       }
       const escena = escenasGuardadas[indice];
       const sceneId = escena.sceneId || String(indice);
+      escenaSeleccionadaGeneradorId = sceneId;
       const esEstoicismo = (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica';
       if (selector && sceneId) {
         if (!Array.from(selector.options).some(option => option.value === sceneId)) actualizarSelectorEscenasPrueba(escenasGuardadas);
@@ -2716,14 +2734,13 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       clearTimeout(saveTimer);
       guardarProyecto();
 
-      // Esperar a que el cambio de pestaña termine de maquetarse antes de enfocar
-      // el selector; así no gana el desplazamiento el detalle técnico o la galería.
+      // Una sola operación de scroll calculada; evita animaciones competidoras en móvil.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const panel = document.getElementById('tab-imagenes');
         const destino = document.querySelector('label[for="img-test-scene"]') || document.getElementById('img-test-scene');
         if (panel && destino && panel.classList.contains('active')) {
-          destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          setTimeout(() => window.scrollBy({ top: -90, behavior: 'smooth' }), 180);
+          const top = window.scrollY + destino.getBoundingClientRect().top - 112;
+          window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
         }
       }));
     }
