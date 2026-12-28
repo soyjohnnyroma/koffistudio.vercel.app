@@ -42,8 +42,22 @@ if modelo_koffi is None or getattr(modelo_koffi, "conds", None) is None:
         "Chatterbox o la referencia vocal SEC-KOFFI no están preparados."
     )
 
-# 2. Credencial aleatoria para proteger las generaciones.
-KOFFI_CHATTERBOX_TOKEN = secrets.token_urlsafe(36)
+# 2. Credencial: preferir un secreto persistente de Kaggle.
+# Configurar una sola vez en Kaggle > Add-ons > Secrets:
+# nombre: KOFFI_CHATTERBOX_TOKEN
+# valor: cadena privada aleatoria de al menos 32 caracteres.
+# Si todavía no existe, se crea una credencial provisional para esta sesión.
+KOFFI_CHATTERBOX_TOKEN_SOURCE = "KAGGLE_SECRET"
+try:
+    from kaggle_secrets import UserSecretsClient
+    KOFFI_CHATTERBOX_TOKEN = UserSecretsClient().get_secret(
+        "KOFFI_CHATTERBOX_TOKEN"
+    )
+    if not KOFFI_CHATTERBOX_TOKEN or len(KOFFI_CHATTERBOX_TOKEN) < 32:
+        raise ValueError("El secreto KOFFI_CHATTERBOX_TOKEN no existe o es demasiado corto.")
+except Exception:
+    KOFFI_CHATTERBOX_TOKEN = secrets.token_urlsafe(36)
+    KOFFI_CHATTERBOX_TOKEN_SOURCE = "TEMPORAL"
 KOFFI_CHATTERBOX_OUTPUT = Path("/kaggle/working/KOFFI_05_Resultados")
 KOFFI_CHATTERBOX_OUTPUT.mkdir(parents=True, exist_ok=True)
 KOFFI_CHATTERBOX_LOCK = Lock()
@@ -257,9 +271,15 @@ print("")
 print("URL PARA KOFFI STUDIO:")
 print(KOFFI_CHATTERBOX_PUBLIC_URL)
 print("")
-print("TOKEN PRIVADO PARA KOFFI STUDIO (cópialo en la pestaña 4):")
-print(KOFFI_CHATTERBOX_TOKEN)
+print("Credencial:", KOFFI_CHATTERBOX_TOKEN_SOURCE)
+if KOFFI_CHATTERBOX_TOKEN_SOURCE == "TEMPORAL":
+    print("TOKEN PROVISIONAL (solo esta sesión):")
+    print(KOFFI_CHATTERBOX_TOKEN)
+    print("Para estabilizarlo, guárdalo una sola vez en Kaggle > Add-ons > Secrets")
+    print("con el nombre KOFFI_CHATTERBOX_TOKEN y vuelve a ejecutar esta celda.")
+else:
+    print("Token persistente cargado desde Kaggle Secrets; no se imprime por seguridad.")
 print("")
-print("IMPORTANTE: el enlace y el token cambian al reiniciar el runtime.")
+print("IMPORTANTE: el Quick Tunnel trycloudflare.com cambia al reiniciar.")
 print("Mantén este notebook activo mientras generas la locución.")
 print("=" * 68)
