@@ -129,7 +129,7 @@
       <button class="tab-btn" onclick="openTab('tab-escenas', this)">2. Escenas Visuales</button>
       <button class="tab-btn" onclick="openTab('tab-imagenes', this)">3. Generador Visual</button>
       <button class="tab-btn" onclick="openTab('tab-audio', this)">4. Motor Vocal</button>
-      <button class="tab-btn" onclick="openTab('tab-edicion', this)">5. Pautas de Montaje & Subtítulos</button>
+      <button class="tab-btn" onclick="openTab('tab-edicion', this)">5. Montaje y Renderizado</button>
     </nav>
 
     <div id="tab-guion" class="tab-content active">
@@ -278,33 +278,28 @@
 
     <div id="tab-edicion" class="tab-content">
       <div class="panel-box">
-        <label class="input-label">Pautas de Edición en CapCut Móvil</label>
+        <label class="input-label">Montaje y Renderizado Automático · FFmpeg</label>
         <div class="card-item" style="border-color:#10b981;">
           <strong style="color:#10b981;font-size:12px;">🖼️ Imágenes elegidas para el montaje</strong>
-          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi recupera las imágenes que marcaste en la pestaña 3, ordenadas por escena. Desde aquí puedes revisar y descargar cada archivo para usarlo en CapCut. La referencia visual no se incluye.</p>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Koffi recupera las imágenes que marcaste en la pestaña 3, ordenadas por escena. Desde aquí KOFFI recupera los archivos originales elegidos en la pestaña 3 para ensamblarlos automáticamente. La referencia visual no se incluye.</p>
           <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="cargarVisualesSeleccionadosMontaje()">↻ CARGAR / ACTUALIZAR SELECCIÓN</button>
           <div id="montage-selected-visuals" style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px;" aria-live="polite">
             <p style="font-size:11px;color:#71717a;">Pulsa “Cargar / actualizar selección” para recuperar los archivos elegidos.</p>
           </div>
           <div style="border-top:1px solid #27272a;margin-top:14px;padding-top:12px;">
             <strong style="font-size:12px;color:#fff;">🧭 Plan estructurado de montaje</strong>
-            <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Ordena escenas, guion e imágenes elegidas en un plan exportable. La duración se estima a 145 palabras/minuto; aún no es sincronización con el audio real.</p>
+            <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">Prepara la secuencia de escenas y sus recursos. El renderizador utilizará la duración real de la locución para ajustar el video.</p>
             <button type="button" class="btn-main" style="margin-top:8px;" id="btn-generar-plan-montaje" onclick="window.koffiEjecutarPlanMontajeDesdeBoton()">GENERAR PLAN DE MONTAJE</button>
             <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="descargarPlanMontaje()" id="montage-plan-download" disabled>EXPORTAR PLAN JSON</button>
             <div id="montage-plan-output" style="margin-top:10px;" aria-live="polite"><p style="font-size:11px;color:#71717a;">El plan aparecerá aquí cuando lo generes.</p></div>
           </div>
         </div>
-        <div class="card-item">
-          <strong style="color:#10b981; font-size:12px;">📝 Configuración de Subtítulos Automáticos:</strong>
-          <ul style="margin-left:18px; margin-top:6px; font-size:11px; color:#d4d4d8; line-height:1.7;">
-            <li><strong>Posición:</strong> Centro exacto vertical de la pantalla (evita la barra de tiempo inferior y las zonas ciegas de Shorts/Reels).</li>
-            <li><strong>Tipografía y Color:</strong> Letra blanca pura (#FFFFFF), peso Bold, tamaño mediano.</li>
-            <li><strong>Sombra:</strong> Sombra negra sutil al 40% para legibilidad sobre fondos oscuros.</li>
-          </ul>
-        </div>
-        <div class="card-item">
-          <strong style="color:#fff; font-size:12px;">🎞️ Cantidad de Imágenes y Dinamismo:</strong>
-          <p style="font-size:11px; color:#a1a1aa; margin-top:4px;">El mínimo son <strong>6 imágenes maestras</strong> con la regla de los 3 planos (general, medio y primer plano) y zoom lento de 30-50 segundos. Para más dinamismo, usa <strong>12 a 18 imágenes</strong> y cambia de plano cada 15 a 20 segundos.</p>
+        <div class="card-item" style="border-color:#3f3f46;">
+          <strong style="color:#10b981; font-size:12px;">🎬 Renderizador automático FFmpeg</strong>
+          <p style="font-size:11px;color:#a1a1aa;margin-top:6px;">KOFFI combina las imágenes elegidas y la última locución guardada del proyecto, adapta el encuadre al formato vertical 9:16, aplica movimiento suave y exporta un MP4. No requiere CapCut.</p>
+          <p style="font-size:11px;color:#d4d4d8;margin-top:6px;">Los subtítulos se preparan automáticamente a partir del guion con tiempos estimados distribuidos sobre la duración real del audio. Revisa su sincronía antes de publicar.</p>
+          <button type="button" class="btn-main" id="koffi-render-video" style="margin-top:10px;" onclick="window.koffiRenderVideoDesdePestaña5()">🎬 CREAR VIDEO MP4 AUTOMÁTICAMENTE</button>
+          <div id="koffi-render-result" class="console-out" style="height:auto;min-height:54px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Listo para renderizar cuando haya imágenes seleccionadas y una locución guardada.</div>
         </div>
       </div>
     </div>
@@ -3071,7 +3066,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         heading.style.cssText = 'display:block;font-size:13px;color:#fff;margin-bottom:6px;';
         const summaryText = document.createElement('p');
         summaryText.style.cssText = 'font-size:11px;line-height:1.6;color:#d4d4d8;';
-        summaryText.textContent = planScenes.length + ' escenas · duración estimada del guion: ' + Math.floor(totalSeconds / 60) + ' min ' + (totalSeconds % 60) + ' s. Esta guía organiza qué colocar en el editor; no genera ni renderiza el video.';
+        summaryText.textContent = planScenes.length + ' escenas · duración estimada del guion: ' + Math.floor(totalSeconds / 60) + ' min ' + (totalSeconds % 60) + ' s. Este plan organiza los recursos para el renderizado automático.';
         const audioNote = document.createElement('p');
         audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
         audioNote.textContent = 'Locución: todavía no está vinculada. Los tiempos son estimaciones por texto, no marcas de tiempo del audio.';
@@ -4767,6 +4762,89 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
       } finally { db.close(); }
     }
+    window.koffiRenderVideoDesdePestaña5 = async function () {
+      const output = el('koffi-render-result');
+      const button = el('koffi-render-video');
+      const say = (message) => { if (output) output.textContent = message; };
+      const url = (localStorage.getItem(URL_KEY) || '').replace(/\\/+$/, '');
+      const token = localStorage.getItem(TOKEN_KEY) || '';
+      if (!url || !token) { say('Primero conecta Chatterbox en la pestaña 4 y guarda la conexión.'); return; }
+      const projectId = projectInfo().projectId;
+      const script = (el('script-console')?.value || '').trim();
+      if (!script) { say('No se encontró el guion de la producción activa.'); return; }
+      const selected = (Array.isArray(window.escenasGuardadas) ? window.escenasGuardadas : (typeof escenasGuardadas !== 'undefined' ? escenasGuardadas : []))
+        .map((scene, index) => ({scene,index}))
+        .filter(x => ['batch','scene-test'].includes(x.scene.selectedVisualSource))
+        .sort((a,b) => (Number(a.scene.order)||a.index+1)-(Number(b.scene.order)||b.index+1));
+      if (!selected.length) { say('No hay imágenes elegidas. Selecciona las imágenes de las escenas en la pestaña 3.'); return; }
+      if (button) { button.disabled = true; button.textContent = '⏳ PREPARANDO ARCHIVOS…'; }
+      try {
+        const audioRow = await latestAudio();
+        if (!audioRow?.blob) throw new Error('No se encontró una locución guardada para esta producción. El audio debe estar en la pestaña 4.');
+        const imageDb = await abrirKoffiImageDB();
+        const form = new FormData();
+        form.append('audio', audioRow.blob, audioRow.filename || 'KOFFI_SEC-KOFFI.wav');
+        form.append('script', script);
+        form.append('projectId', projectId);
+        form.append('aspectRatio', '9:16');
+        for (let i=0;i<selected.length;i++) {
+          const scene = selected[i].scene;
+          const store = scene.selectedVisualSource === 'batch' ? 'batchImages' : 'sceneTests';
+          const key = projectId + '::' + String(scene.sceneId || '');
+          const record = await new Promise((resolve,reject) => {
+            const tx=imageDb.transaction(store,'readonly');
+            const req=tx.objectStore(store).get(key);
+            req.onsuccess=()=>resolve(req.result||null);
+            req.onerror=()=>reject(req.error||new Error('No se pudo recuperar la imagen de la escena '+(i+1)));
+          });
+          if (!record?.blob) throw new Error('Falta el archivo de imagen de la escena '+(Number(scene.order)||i+1)+'. No se sustituirá por otra imagen.');
+          form.append('images', record.blob, 'escena-'+String(i+1).padStart(2,'0')+'.png');
+        }
+        imageDb.close();
+        say('Enviando '+selected.length+' imágenes y la locución al renderizador FFmpeg… Mantén Kaggle activo.');
+        if (button) button.textContent = '🎞️ RENDERIZANDO VIDEO…';
+        const response = await fetch(url + '/render', {method:'POST',headers:{'Authorization':'Bearer '+token},body:form});
+        if (!response.ok) {
+          let message='El renderizador devolvió HTTP '+response.status+'.';
+          try { const data=await response.json(); message=data.detail||data.error||message; } catch (_) {}
+          throw new Error(message);
+        }
+        const videoBlob = await response.blob();
+        if (!videoBlob.size || (videoBlob.type && !videoBlob.type.includes('video'))) throw new Error('La respuesta no contiene un MP4 válido.');
+        const videoUrl = URL.createObjectURL(videoBlob);
+        const wrap=document.createElement('div');
+        wrap.style.cssText='display:grid;gap:9px;margin-top:10px;';
+        const player=document.createElement('video');
+        player.controls=true; player.playsInline=true; player.src=videoUrl;
+        player.style.cssText='width:min(100%,360px);max-height:65vh;object-fit:contain;background:#000;border-radius:10px;';
+        const link=document.createElement('a');
+        link.href=videoUrl; link.download='KOFFI_'+projectId.replace(/[^a-z0-9_-]/gi,'_')+'_VIDEO_9x16.mp4';
+        link.textContent='⬇ DESCARGAR VIDEO MP4'; link.style.cssText='color:#10b981;font-weight:700;font-size:12px;';
+        const note=document.createElement('p');
+        note.textContent='✓ Renderizado recibido. Reproduce el video y descarga el MP4 para conservar una copia.';
+        note.style.cssText='font-size:11px;color:#10b981;';
+        wrap.append(player,note,link);
+        if (output) output.replaceChildren(wrap);
+        try {
+          const db=await new Promise((resolve,reject)=>{
+            const req=indexedDB.open('koffi_studio_render_v1',1);
+            req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('videos'))req.result.createObjectStore('videos',{keyPath:'id'});};
+            req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
+          });
+          await new Promise((resolve,reject)=>{
+            const tx=db.transaction('videos','readwrite');
+            tx.objectStore('videos').put({id:projectId,projectId,blob:videoBlob,createdAt:new Date().toISOString(),filename:link.download});
+            tx.oncomplete=resolve; tx.onerror=()=>reject(tx.error);
+          });
+          db.close();
+        } catch (storageError) { console.warn('KOFFI: video listo pero no persistido localmente:',storageError); }
+      } catch (error) {
+        say('No se pudo completar el renderizado: '+(error.message||String(error)));
+      } finally {
+        if (button) { button.disabled=false; button.textContent='🎬 CREAR VIDEO MP4 AUTOMÁTICAMENTE'; }
+      }
+    };
+
     function showAudio(blob, filename, details) {
       const container = el('koffi-chatterbox-result');
       if (!container) return;
