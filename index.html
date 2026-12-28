@@ -1106,7 +1106,6 @@
     function elegirEstilo(i) {
       const nichoActual = document.getElementById('script-niche')?.value || '';
       const aplicarEstilo = document.getElementById('img-use-style');
-      if (nichoActual === 'Estoicismo y Filosofía Práctica' && aplicarEstilo) aplicarEstilo.checked = true;
       if (nichoActual === 'Estoicismo y Filosofía Práctica' && i !== 4) {
         alert('Ser Estoico mantiene su dirección visual fija: Novela Gráfica Europea. Los demás estilos siguen disponibles para otros nichos.');
         i = 4;
@@ -1774,7 +1773,6 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       // En Ser Estoico el estilo de marca prevalece sobre cualquier valor antiguo guardado.
       if ((project.context?.niche || '') === 'Estoicismo y Filosofía Práctica') {
         estiloActual = 4;
-        if (aplicarEstilo) aplicarEstilo.checked = true;
       }
       escenasGuardadas = coreEscenasConMetadatos(project.scenes?.items || [], project.sourceRevision || 1);
       avance = project.script?.generation?.avance || null;
@@ -1862,7 +1860,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             imagePrompt: document.getElementById('img-prompt')?.value || '',
             imageRatio: document.getElementById('img-ratio')?.value || '16:9',
             styleIndex: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? 4 : estiloActual,
-            styleEnabled: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? true : Boolean(document.getElementById('img-use-style')?.checked),
+            styleEnabled: Boolean(document.getElementById('img-use-style')?.checked),
             selectedSceneId: document.getElementById('img-test-scene')?.value || escenaSeleccionadaGeneradorId || ''
           };
           const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
