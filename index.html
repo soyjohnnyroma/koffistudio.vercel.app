@@ -4803,7 +4803,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         imageDb.close();
         say('Enviando '+selected.length+' imágenes y la locución al renderizador FFmpeg… Mantén Kaggle activo.');
         if (button) button.textContent = '🎞️ RENDERIZANDO VIDEO…';
-        const response = await fetch(url + '/render', {method:'POST',headers:{'Authorization':'Bearer '+token},body:form});
+        const response = await fetch(url + '/render', {method:'POST',headers:{'Authorization':'Bearer '+token,'ngrok-skip-browser-warning':'true'},body:form});
         if (!response.ok) {
           let message='El renderizador devolvió HTTP '+response.status+'.';
           try { const data=await response.json(); message=data.detail||data.error||message; } catch (_) {}
@@ -4892,7 +4892,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       try {
         const response = await fetch(url + '/health', {
           method: 'GET',
-          headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
+          headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'ngrok-skip-browser-warning': 'true' },
           cache: 'no-store'
         });
         const data = await response.json();
@@ -4943,7 +4943,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           headers: {
             'Authorization': 'Bearer ' + token,
             'Content-Type': 'application/json',
-            'Accept': 'audio/wav'
+            'Accept': 'audio/wav',
+            'ngrok-skip-browser-warning': 'true'
           },
           body: JSON.stringify(payload)
         });
