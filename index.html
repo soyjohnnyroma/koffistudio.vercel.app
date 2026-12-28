@@ -214,9 +214,13 @@
           </select>
 
           <label class="input-label">Motor de Inferencia:</label>
-          <select id="img-engine" class="input-field" style="margin-bottom:10px;" disabled>
+          <select id="img-engine" class="input-field" style="margin-bottom:10px;">
             <option value="flux">⚡ FLUX.2 Klein 4B · Cloudflare Workers AI</option>
+            <option value="banana">🍌 Nano Banana · Google Gemini (respaldo automático con FLUX)</option>
+            <option value="leonardo">🎨 Leonardo AI · preparar prompt externo</option>
+            <option value="midjourney">🌌 Midjourney v6 · preparar prompt externo</option>
           </select>
+          <p class="nota">La prueba individual permite elegir FLUX o Nano Banana. Leonardo y Midjourney preparan el prompt para usarlos en sus plataformas. La generación por lotes conserva FLUX.</p>
 
           <label class="input-label">Idea visual adicional (opcional):</label>
           <textarea id="img-prompt" class="input-field" rows="4" placeholder="Opcional: describe una idea. Si lo dejas vacío, Koffi Studio creará una propuesta visual según el nicho y el formato."></textarea>
@@ -4001,6 +4005,41 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       });
     }
 
+    async function imagenNanoBanana(prompt, ratio) {
+      const key = localStorage.getItem('koffi_gemini_key');
+      if (!key) throw new Error('Falta tu llave de Gemini en ⚙️ CONFIG.');
+      const modelos = ['gemini-2.5-flash-image', 'gemini-2.5-flash-image-preview'];
+      let ultimo = 'Google no devolvió una imagen.';
+      for (const modelo of modelos) {
+        try {
+          const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + modelo + ':generateContent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt + '. Aspect ratio ' + ratio + '.' }] }],
+              generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+            })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok || data.error) {
+            ultimo = data.error?.message || 'Error de Gemini (' + response.status + ').';
+            if (response.status === 429) break;
+            continue;
+          }
+          const parts = data.candidates?.[0]?.content?.parts || [];
+          const imagePart = parts.find(part => part.inlineData || part.inline_data);
+          if (imagePart) {
+            const imageData = imagePart.inlineData || imagePart.inline_data;
+            return 'data:' + (imageData.mimeType || imageData.mime_type || 'image/png') + ';base64,' + imageData.data;
+          }
+          ultimo = 'Gemini respondió, pero no incluyó una imagen.';
+        } catch (error) {
+          ultimo = error.message || String(error);
+        }
+      }
+      throw new Error(ultimo);
+    }
+
     async function generarImagen() {
       const aprobado = conceptoVisualPendiente;
       const firmaActual = obtenerFirmaContextoBrief();
@@ -4010,12 +4049,13 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         return;
       }
 
-      // No se reconstruye el concepto aquí: se usa literalmente el prompt que se mostró y aprobó.
+      // Se conserva exactamente el concepto y el prompt que el usuario aprobó.
       const ratio = aprobado.ratio;
       const prompt = aprobado.prompt;
       const concepto = aprobado.concepto;
       const contexto = aprobado.contexto;
       const ideaUsuario = aprobado.ideaUsuario;
+      const engine = document.getElementById('img-engine')?.value || 'flux';
       let w = 1280, h = 720;
       if (ratio === '9:16') { w = 720; h = 1280; }
       else if (ratio === '1:1') { w = 1024; h = 1024; }
@@ -4025,18 +4065,45 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const loader = document.getElementById('img-loading');
       const button = document.getElementById('btn-render-visual');
       registrarConceptoVisual(prompt);
+      img.style.display = 'none';
+
+      if (engine === 'leonardo' || engine === 'midjourney') {
+        loader.style.display = 'none';
+        info.textContent = engine === 'midjourney'
+          ? '[PROMPT MIDJOURNEY v6]\\n/imagine prompt: ' + prompt + ' --ar ' + ratio + ' --style raw --v 6.0\\n\\nCopia este prompt y úsalo en Midjourney.'
+          : '[CONFIGURACIÓN LEONARDO AI]\\nPrompt: ' + prompt + '\\nRatio: ' + ratio + ' | Resolución: ' + w + 'x' + h + '\\n\\nCopia este prompt y úsalo en Leonardo.';
+        if (button) { button.disabled = false; button.textContent = '🎨 RENDERIZAR ESTA PROPUESTA'; }
+        return;
+      }
 
       loader.style.display = 'block';
-      loader.textContent = 'Validando seguridad y preparando FLUX.2 Klein 4B...';
-      img.style.display = 'none';
+      loader.textContent = engine === 'banana'
+        ? 'Consultando Nano Banana de Google...'
+        : 'Validando seguridad y preparando FLUX.2 Klein 4B...';
       info.textContent = ideaUsuario
         ? `Koffi Studio está renderizando la dirección aprobada para ${contexto.niche} · ${ratio}...`
         : `Koffi Studio está renderizando el concepto aprobado para ${contexto.niche} · ${ratio}...`;
       if (button) { button.disabled = true; button.textContent = '⏳ GENERANDO...'; }
 
       try {
-        const imagen = await imagenFlux(prompt, ratio, w, h);
-        const etiquetaPrueba = `✓ Prueba individual · Escena ${(aprobado.sceneIndex ?? 0) + 1} · ${concepto.titulo}: ${concepto.idea} · ${contexto.niche} · ${ratio}. Imagen generada con FLUX.2 Klein 4B.`;
+        const orden = engine === 'banana' ? ['banana', 'flux'] : ['flux', 'banana'];
+        const errores = [];
+        let imagen = null;
+        let motorUsado = '';
+        for (const motor of orden) {
+          try {
+            loader.textContent = motor === 'banana' ? 'Generando con Nano Banana...' : 'Generando con FLUX.2 Klein 4B...';
+            imagen = motor === 'banana'
+              ? await imagenNanoBanana(prompt, ratio)
+              : await imagenFlux(prompt, ratio, w, h);
+            motorUsado = motor === 'banana' ? 'Nano Banana · Google Gemini' : 'FLUX.2 Klein 4B';
+            break;
+          } catch (error) {
+            errores.push((motor === 'banana' ? 'Nano Banana: ' : 'FLUX: ') + (error.message || String(error)));
+          }
+        }
+        if (!imagen) throw new Error(errores.join('\\n') || 'Ningún motor devolvió una imagen.');
+        const etiquetaPrueba = `✓ Prueba individual · Escena ${(aprobado.sceneIndex ?? 0) + 1} · ${concepto.titulo}: ${concepto.idea} · ${contexto.niche} · ${ratio}. Generada con ${motorUsado}.`;
         await mostrarImagenPruebaEscena(imagen, etiquetaPrueba, {
           projectId: coreActiveProjectId,
           sceneId: aprobado.sceneId || `scene-${(aprobado.sceneIndex ?? 0) + 1}`,
@@ -4047,7 +4114,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
       } catch (error) {
         loader.style.display = 'none';
-        info.textContent = '⚠️ No se pudo generar la imagen.\n' + (error.message || 'Error desconocido');
+        info.textContent = '⚠️ No se pudo generar la imagen.\\n' + (error.message || 'Error desconocido');
       } finally {
         loader.style.display = 'none';
         if (button) { button.disabled = obtenerFirmaContextoBrief() !== firmaContextoVisualPendiente; button.textContent = '🎨 RENDERIZAR ESTA PROPUESTA'; }
