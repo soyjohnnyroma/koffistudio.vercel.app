@@ -2625,6 +2625,9 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       invalidarBriefVisual('La escena seleccionada cambió.');
       programarGuardado();
       openTab('tab-imagenes', document.querySelectorAll('.tab-btn')[2]);
+      // Prepara automáticamente el brief de la escena elegida; no mezcla su dirección
+      // con el campo opcional de idea global ni altera el flujo de generación por lotes.
+      prepararDireccionVisual();
     }
 
     function renderizarEscenas(escenas, ratio, contexto, modelo, objetivo) {
