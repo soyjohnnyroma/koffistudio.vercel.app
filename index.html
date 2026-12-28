@@ -994,7 +994,10 @@
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', () => invalidarBriefVisual('La propuesta anterior quedó desactualizada.'));
-        el.addEventListener('change', () => invalidarBriefVisual('La propuesta anterior quedó desactualizada.'));
+        el.addEventListener('change', () => {
+          invalidarBriefVisual('La propuesta anterior quedó desactualizada.');
+          if (id === 'img-use-style' || id === 'img-test-scene') programarGuardado();
+        });
       });
     }
 
@@ -1752,6 +1755,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       assign('scene-count', ws.sceneCount || '6');
       assign('img-prompt', ws.imagePrompt || '');
       assign('img-ratio', ws.imageRatio || '16:9');
+      const aplicarEstilo = document.getElementById('img-use-style');
+      if (aplicarEstilo) aplicarEstilo.checked = typeof ws.styleEnabled === 'boolean' ? ws.styleEnabled : true;
       if (Number.isInteger(ws.styleIndex) && ws.styleIndex >= 0 && ws.styleIndex < ESTILOS.length) estiloActual = ws.styleIndex;
       escenasGuardadas = coreEscenasConMetadatos(project.scenes?.items || [], project.sourceRevision || 1);
       avance = project.script?.generation?.avance || null;
@@ -1773,6 +1778,10 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       else {
         const container = document.getElementById('scenes-container');
         if (container) container.innerHTML = '';
+      }
+      const selectorEscena = document.getElementById('img-test-scene');
+      if (selectorEscena && ws.selectedSceneId && Array.from(selectorEscena.options).some(option => option.value === ws.selectedSceneId)) {
+        selectorEscena.value = ws.selectedSceneId;
       }
       coreRestoring = false;
       coreRenderSelector();
@@ -1830,7 +1839,9 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             sceneCount: document.getElementById('scene-count')?.value || '6',
             imagePrompt: document.getElementById('img-prompt')?.value || '',
             imageRatio: document.getElementById('img-ratio')?.value || '16:9',
-            styleIndex: estiloActual
+            styleIndex: estiloActual,
+            styleEnabled: Boolean(document.getElementById('img-use-style')?.checked),
+            selectedSceneId: document.getElementById('img-test-scene')?.value || ''
           };
           const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
             editorText.trim() === guionListo.capitulos.join('\n\n').trim());
@@ -2519,7 +2530,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         const p = document.createElement('div'); p.style.cssText = 'font-size:10px;color:#a1a1aa;font-family:monospace;margin-bottom:6px;'; p.textContent = direccion;
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
         const copy = document.createElement('button'); copy.className='btn-secondary'; copy.style.marginTop='0'; copy.textContent='📋 COPIAR DIRECCIÓN'; copy.onclick=()=>copiarTextoKoffi(direccion, 'Dirección copiada.');
-        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>{ document.getElementById('img-use-style').checked=false; seleccionarEscenaEnGenerador(e, obtenerFormatoVisual()); };
+        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e, obtenerFormatoVisual());
         const refresh = document.createElement('button'); refresh.className='btn-secondary'; refresh.style.marginTop='0'; refresh.textContent = e.visualDirection ? '↻ REVISAR DIRECCIÓN' : '↻ CREAR DIRECCIÓN BREVE'; refresh.onclick=()=>actualizarDireccionEscena(e.sceneId, refresh, e);
         const edit = document.createElement('button'); edit.className='btn-secondary'; edit.style.marginTop='0'; edit.textContent='✎ MODIFICAR PROMPT'; edit.onclick=()=>editarDireccionEscena(e.sceneId, e);
         row.append(copy,use,refresh,edit); [h,d,f,p,row].forEach(x=>card.appendChild(x)); cont.appendChild(card);
@@ -2678,7 +2689,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         const p = document.createElement('div'); p.style.cssText = 'font-size:10px;color:#a1a1aa;font-family:monospace;margin-bottom:6px;'; p.textContent = direccionEscena;
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
         const copy = document.createElement('button'); copy.className='btn-secondary'; copy.style.marginTop='0'; copy.textContent='📋 COPIAR DIRECCIÓN'; copy.onclick=()=>copiarTextoKoffi(direccionEscena, 'Dirección copiada.');
-        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>{ document.getElementById('img-use-style').checked=false; seleccionarEscenaEnGenerador(e, ratio); };
+        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e, ratio);
         const refresh = document.createElement('button'); refresh.className='btn-secondary'; refresh.style.marginTop='0'; refresh.textContent = e.visualDirection ? '↻ REVISAR DIRECCIÓN' : '↻ CREAR DIRECCIÓN BREVE'; refresh.onclick=()=>actualizarDireccionEscena(e.sceneId, refresh, e);
         const edit = document.createElement('button'); edit.className='btn-secondary'; edit.style.marginTop='0'; edit.textContent='✎ MODIFICAR PROMPT'; edit.onclick=()=>editarDireccionEscena(e.sceneId, e);
         row.append(copy,use,refresh,edit); [h,d,f,p,row].forEach(x=>card.appendChild(x)); cont.appendChild(card);
