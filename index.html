@@ -1913,13 +1913,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       alert('Revisión de guion confirmada. Las escenas anteriores quedan conservadas como desactualizadas.');
     }
 
-    function coreImportarV2() {
-      const raw = localStorage.getItem(KOFFI_LEGACY_PROJECT_KEY);
-      if (!raw) { alert('No se encontró un trabajo V2 en este dispositivo.'); return; }
-      let legacy;
-      try { legacy = JSON.parse(raw); } catch (_) { alert('El trabajo V2 contiene JSON inválido. No se modificó.'); return; }
-      if (!legacy || legacy.version !== 2) { alert('El formato V2 no es compatible. No se modificó.'); return; }
-      if (!confirm('Se creará una producción nueva a partir del trabajo V2. El original V2 permanecerá intacto. ¿Continuar?')) return;
+    function coreCrearProyectoDesdeV2(legacy) {
+      if (!legacy || legacy.version !== 2) throw new Error('El formato V2 no es compatible.');
       const c = legacy.controles || {}, v = legacy.visual || {};
       const text = typeof legacy.editor === 'string' ? legacy.editor : '';
       const topic = c.tema || 'Producción importada de V2';
@@ -1938,6 +1933,30 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         p.stages.script.status = text.trim() ? 'completed' : 'pending';
         if (importedScenes.length) p.stages.scenes.status = 'completed';
       });
+      return project;
+    }
+
+    function coreMigrarV2Automaticamente() {
+      if (!coreStore || coreStore.list().length) return false;
+      const raw = localStorage.getItem(KOFFI_LEGACY_PROJECT_KEY);
+      if (!raw) return false;
+      let legacy;
+      try { legacy = JSON.parse(raw); }
+      catch (_) { throw new Error('El respaldo V2 existe, pero su JSON no se puede leer. El original se conservó intacto.'); }
+      if (!legacy || legacy.version !== 2) return false;
+      coreCrearProyectoDesdeV2(legacy);
+      console.info('Koffi Core: producción V2 migrada automáticamente; el respaldo original permanece intacto.');
+      return true;
+    }
+
+    function coreImportarV2() {
+      const raw = localStorage.getItem(KOFFI_LEGACY_PROJECT_KEY);
+      if (!raw) { alert('No se encontró un trabajo V2 en este dispositivo.'); return; }
+      let legacy;
+      try { legacy = JSON.parse(raw); } catch (_) { alert('El trabajo V2 contiene JSON inválido. No se modificó.'); return; }
+      if (!legacy || legacy.version !== 2) { alert('El formato V2 no es compatible. No se modificó.'); return; }
+      if (!confirm('Se creará una producción nueva a partir del trabajo V2. El original V2 permanecerá intacto. ¿Continuar?')) return;
+      const project = coreCrearProyectoDesdeV2(legacy);
       coreActiveProjectId = project.projectId;
       coreLoadProject(coreStore.get(project.projectId));
       alert('Trabajo V2 importado como una producción independiente. El original no se modificó.');
@@ -2169,6 +2188,15 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         if (!window.KoffiCoreProjectStore) throw new Error('No se pudo cargar el módulo Project Store.');
         // Inicializar y resolver el registro local antes de tocar los módulos visuales.
         coreStore = window.KoffiCoreProjectStore.createStore(window.localStorage, { key: KOFFI_CORE_STORE_KEY });
+        // Si esta versión llega al dominio donde existía el proyecto V2, recuperarlo
+        // automáticamente antes de crear una producción vacía. El respaldo V2 no se borra.
+        try { coreMigrarV2Automaticamente(); }
+        catch (migrationError) {
+          console.error('Koffi Core: no se pudo migrar el respaldo V2; se conserva intacto.', migrationError);
+          coreMostrarError(migrationError.message || 'No se pudo recuperar el respaldo V2. El original permanece intacto.');
+          coreRestoring = false;
+          return;
+        }
         const active = coreStore.getActive();
         const projects = coreStore.list();
         if (active && !active.archivedAt) {
