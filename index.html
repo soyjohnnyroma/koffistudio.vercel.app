@@ -4803,7 +4803,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const { url, token } = connectionValues();
       const button = el('koffi-chatterbox-connect');
       const generate = el('koffi-chatterbox-generate');
-      if (!/^https:\/\/\//i.test(url) || !token) {
+      if (!/^https:\/\//i.test(url) || !token) {
         connected = false;
         if (generate) generate.disabled = true;
         status('Introduce la URL HTTPS y el token que muestra KOFFI 05.');
