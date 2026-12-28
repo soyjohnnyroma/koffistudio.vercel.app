@@ -18,6 +18,7 @@ import re
 import os
 
 import requests
+import torch
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
