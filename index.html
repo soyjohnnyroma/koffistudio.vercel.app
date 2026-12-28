@@ -1100,6 +1100,8 @@
 
     function elegirEstilo(i) {
       const nichoActual = document.getElementById('script-niche')?.value || '';
+      const aplicarEstilo = document.getElementById('img-use-style');
+      if (nichoActual === 'Estoicismo y Filosofía Práctica' && aplicarEstilo) aplicarEstilo.checked = true;
       if (nichoActual === 'Estoicismo y Filosofía Práctica' && i !== 4) {
         alert('Ser Estoico mantiene su dirección visual fija: Novela Gráfica Europea. Los demás estilos siguen disponibles para otros nichos.');
         i = 4;
@@ -1141,8 +1143,7 @@
 
       // Ser Estoico mantiene Novela Gráfica Europea activa cada vez
       // que se entra al Generador Visual, también en navegaciones repetidas.
-      if (id === 'tab-imagenes' &&
-          (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica') {
+      if ((document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica') {
         elegirEstilo(4);
       }
 
@@ -1766,7 +1767,10 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
       if (aplicarEstilo) aplicarEstilo.checked = typeof ws.styleEnabled === 'boolean' ? ws.styleEnabled : true;
       if (Number.isInteger(ws.styleIndex) && ws.styleIndex >= 0 && ws.styleIndex < ESTILOS.length) estiloActual = ws.styleIndex;
       // En Ser Estoico el estilo de marca prevalece sobre cualquier valor antiguo guardado.
-      if ((project.context?.niche || '') === 'Estoicismo y Filosofía Práctica') estiloActual = 4;
+      if ((project.context?.niche || '') === 'Estoicismo y Filosofía Práctica') {
+        estiloActual = 4;
+        if (aplicarEstilo) aplicarEstilo.checked = true;
+      }
       escenasGuardadas = coreEscenasConMetadatos(project.scenes?.items || [], project.sourceRevision || 1);
       avance = project.script?.generation?.avance || null;
       guionListo = project.script?.generation?.guionListo || null;
@@ -1848,8 +1852,8 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
             sceneCount: document.getElementById('scene-count')?.value || '6',
             imagePrompt: document.getElementById('img-prompt')?.value || '',
             imageRatio: document.getElementById('img-ratio')?.value || '16:9',
-            styleIndex: estiloActual,
-            styleEnabled: Boolean(document.getElementById('img-use-style')?.checked),
+            styleIndex: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? 4 : estiloActual,
+            styleEnabled: (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica' ? true : Boolean(document.getElementById('img-use-style')?.checked),
             selectedSceneId: document.getElementById('img-test-scene')?.value || ''
           };
           const generationComplete = !!(guionListo && Array.isArray(guionListo.capitulos) && guionListo.capitulos.length &&
@@ -2539,7 +2543,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         const p = document.createElement('div'); p.style.cssText = 'font-size:10px;color:#a1a1aa;font-family:monospace;margin-bottom:6px;'; p.textContent = direccion;
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
         const copy = document.createElement('button'); copy.className='btn-secondary'; copy.style.marginTop='0'; copy.textContent='📋 COPIAR DIRECCIÓN'; copy.onclick=()=>copiarTextoKoffi(direccion, 'Dirección copiada.');
-        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e, obtenerFormatoVisual());
+        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e.sceneId || String(k), obtenerFormatoVisual());
         const refresh = document.createElement('button'); refresh.className='btn-secondary'; refresh.style.marginTop='0'; refresh.textContent = e.visualDirection ? '↻ REVISAR DIRECCIÓN' : '↻ CREAR DIRECCIÓN BREVE'; refresh.onclick=()=>actualizarDireccionEscena(e.sceneId, refresh, e);
         const edit = document.createElement('button'); edit.className='btn-secondary'; edit.style.marginTop='0'; edit.textContent='✎ MODIFICAR PROMPT'; edit.onclick=()=>editarDireccionEscena(e.sceneId, e);
         row.append(copy,use,refresh,edit); [h,d,f,p,row].forEach(x=>card.appendChild(x)); cont.appendChild(card);
@@ -2664,13 +2668,24 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         );
     }
 
-    function seleccionarEscenaEnGenerador(escena, ratio) {
+    function seleccionarEscenaEnGenerador(sceneIdSolicitado, ratio) {
       const selector = document.getElementById('img-test-scene');
       const entrada = document.getElementById('img-prompt');
-      const indice = escenasGuardadas.indexOf(escena);
-      const sceneId = indice >= 0 ? (escena.sceneId || String(indice)) : '';
+      // La identidad de una escena es su sceneId, no la referencia del objeto.
+      // Koffi Core reconstruye los objetos al guardar; el ID permanece estable.
+      const sceneIdBuscado = String(sceneIdSolicitado || '');
+      const indice = escenasGuardadas.findIndex((item, index) => (item.sceneId || String(index)) === sceneIdBuscado);
+      if (indice < 0) {
+        console.warn('Koffi: no se encontró la escena solicitada en la producción activa.', sceneIdBuscado);
+        return;
+      }
+      const escena = escenasGuardadas[indice];
+      const sceneId = escena.sceneId || String(indice);
       const esEstoicismo = (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica';
-      if (selector && sceneId) selector.value = sceneId;
+      if (selector && sceneId) {
+        if (!Array.from(selector.options).some(option => option.value === sceneId)) actualizarSelectorEscenasPrueba(escenasGuardadas);
+        selector.value = sceneId;
+      }
       if (entrada) {
         const direccion = obtenerDireccionFuenteEscena(escena, esEstoicismo);
         if (entrada.value.trim() && entrada.value.trim().toLowerCase() === String(direccion || '').trim().toLowerCase()) entrada.value = '';
@@ -2694,7 +2709,8 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       // La navegación solo selecciona y muestra la escena. No debe preparar
       // automáticamente el brief ni abrir el bloque técnico inferior.
       // La preparación queda bajo control explícito del botón correspondiente.
-      if (selector && sceneId && Array.from(selector.options).some(option => option.value === sceneId)) {
+      if (selector && sceneId) {
+        if (!Array.from(selector.options).some(option => option.value === sceneId)) actualizarSelectorEscenasPrueba(escenasGuardadas);
         selector.value = sceneId;
       }
       clearTimeout(saveTimer);
@@ -2704,10 +2720,10 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       // el selector; así no gana el desplazamiento el detalle técnico o la galería.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const panel = document.getElementById('tab-imagenes');
-        const destino = document.getElementById('img-test-scene');
-        if (panel && destino) {
-          const top = destino.getBoundingClientRect().top + window.scrollY - 105;
-          window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        const destino = document.querySelector('label[for="img-test-scene"]') || document.getElementById('img-test-scene');
+        if (panel && destino && panel.classList.contains('active')) {
+          destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setTimeout(() => window.scrollBy({ top: -90, behavior: 'smooth' }), 180);
         }
       }));
     }
@@ -2724,7 +2740,7 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
         const p = document.createElement('div'); p.style.cssText = 'font-size:10px;color:#a1a1aa;font-family:monospace;margin-bottom:6px;'; p.textContent = direccionEscena;
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
         const copy = document.createElement('button'); copy.className='btn-secondary'; copy.style.marginTop='0'; copy.textContent='📋 COPIAR DIRECCIÓN'; copy.onclick=()=>copiarTextoKoffi(direccionEscena, 'Dirección copiada.');
-        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e, ratio);
+        const use = document.createElement('button'); use.className='btn-secondary'; use.style.marginTop='0'; use.textContent='🎨 USAR EN GENERADOR'; use.onclick=()=>seleccionarEscenaEnGenerador(e.sceneId || String(k), ratio);
         const refresh = document.createElement('button'); refresh.className='btn-secondary'; refresh.style.marginTop='0'; refresh.textContent = e.visualDirection ? '↻ REVISAR DIRECCIÓN' : '↻ CREAR DIRECCIÓN BREVE'; refresh.onclick=()=>actualizarDireccionEscena(e.sceneId, refresh, e);
         const edit = document.createElement('button'); edit.className='btn-secondary'; edit.style.marginTop='0'; edit.textContent='✎ MODIFICAR PROMPT'; edit.onclick=()=>editarDireccionEscena(e.sceneId, e);
         row.append(copy,use,refresh,edit); [h,d,f,p,row].forEach(x=>card.appendChild(x)); cont.appendChild(card);
