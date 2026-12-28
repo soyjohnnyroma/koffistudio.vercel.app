@@ -4712,7 +4712,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       if (node) node.textContent = message;
     }
     function connectionValues() {
-      const url = (el('koffi-chatterbox-url')?.value || '').trim().replace(/\\/+$/, '');
+      const url = (el('koffi-chatterbox-url')?.value || '').trim().replace(/\/+$/, '');
       const token = (el('koffi-chatterbox-token')?.value || '').trim();
       return { url, token };
     }
@@ -4759,7 +4759,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           const tx = db.transaction(DB_STORE, 'readonly');
           const request = tx.objectStore(DB_STORE).getAll();
           request.onsuccess = () => {
-            const rows = (request.result || []).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+            const activeProjectId = projectInfo().projectId;
+            const rows = (request.result || []).filter(row => row.projectId === activeProjectId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
             resolve(rows[0] || null);
           };
           request.onerror = () => reject(request.error || new Error('No se pudo recuperar el audio.'));
@@ -4802,7 +4803,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const { url, token } = connectionValues();
       const button = el('koffi-chatterbox-connect');
       const generate = el('koffi-chatterbox-generate');
-      if (!/^https:\\/\\//i.test(url) || !token) {
+      if (!/^https:\/\/\//i.test(url) || !token) {
         connected = false;
         if (generate) generate.disabled = true;
         status('Introduce la URL HTTPS y el token que muestra KOFFI 05.');
