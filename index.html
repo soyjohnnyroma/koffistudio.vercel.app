@@ -1139,6 +1139,13 @@
       panel.classList.add('active');
       botonActivo.classList.add('active');
 
+      // Ser Estoico mantiene Novela Gráfica Europea activa cada vez
+      // que se entra al Generador Visual, también en navegaciones repetidas.
+      if (id === 'tab-imagenes' &&
+          (document.getElementById('script-niche')?.value || '') === 'Estoicismo y Filosofía Práctica') {
+        elegirEstilo(4);
+      }
+
       if (guardar) {
         try { localStorage.setItem('koffi_active_tab_v1', id); }
         catch (error) { console.warn('Koffi: no se pudo guardar la pestaña activa.', error); }
@@ -2691,8 +2698,11 @@ ${g.capitulos.filter((_, i) => i !== idx).map((t, i) => t.slice(-1400)).join('\n
       guardarProyecto();
 
       requestAnimationFrame(() => {
-        const destino = document.getElementById('img-brief-details');
-        if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // Enfocar el panel de selección de escenas, no la galería ni
+        // el detalle técnico que aparece más abajo en el generador.
+        const selector = document.getElementById('img-test-scene');
+        const destino = selector?.closest('label') || selector;
+        if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
     }
 
