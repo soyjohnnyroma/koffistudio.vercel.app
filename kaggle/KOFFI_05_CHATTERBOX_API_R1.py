@@ -20,6 +20,11 @@ import shutil
 import tempfile
 import math
 import textwrap
+import sys
+import importlib.util
+
+if importlib.util.find_spec('multipart') is None:
+    subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'python-multipart'])
 
 import requests
 import torch
