@@ -5142,23 +5142,32 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
         if (!response.ok) {
           let message='El renderizador R2 devolvió HTTP '+response.status+'.';
-          try {
-            const data=await response.json();
-            const detail = data.detail ?? data.error;
-            if (Array.isArray(detail)) {
-              message += ' Detalles: ' + detail.map(item => {
-                if (item && typeof item === 'object') {
-                  const loc = Array.isArray(item.loc) ? item.loc.join(' → ') : '';
-                  return (loc ? loc + ': ' : '') + (item.msg || item.message || JSON.stringify(item));
-                }
-                return String(item);
-              }).join(' | ');
-            } else if (detail && typeof detail === 'object') {
-              message += ' Detalles: ' + JSON.stringify(detail);
-            } else if (detail) {
-              message += ' ' + String(detail);
-            }
-          } catch (_) {}
+          const rawResponse = await response.text();
+          let data = null;
+          try { data = JSON.parse(rawResponse); } catch (_) {}
+          const detail = data && (data.detail ?? data.error ?? data.message);
+          const readable = value => {
+            if (value == null) return '';
+            if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+            try { return JSON.stringify(value); } catch (_) { return Object.prototype.toString.call(value); }
+          };
+          if (Array.isArray(detail)) {
+            const entries = detail.map(item => {
+              if (item && typeof item === 'object') {
+                const loc = Array.isArray(item.loc) ? item.loc.map(readable).join(' → ') : readable(item.loc);
+                const description = item.msg ?? item.message ?? item.type;
+                return (loc ? loc + ': ' : '') + (description != null ? readable(description) : readable(item));
+              }
+              return readable(item);
+            });
+            message += ' Detalles: ' + entries.join(' | ');
+          } else if (detail != null) {
+            message += ' Detalles: ' + readable(detail);
+          } else if (rawResponse.trim()) {
+            message += ' Respuesta del servidor: ' + rawResponse.slice(0, 1800);
+          } else {
+            message += ' El servidor no devolvió detalles del error.';
+          }
           throw new Error(message);
         }
         const videoBlob = await response.blob();
