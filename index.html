@@ -3060,7 +3060,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           if (linkedVoice && currentScriptText && typeof window.koffiRecoverAudioRevisionForScript === 'function') {
             const currentIds = window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive();
             linkedVoice = await window.koffiRecoverAudioRevisionForScript(linkedVoice, currentScriptText, {
-              scriptRevision: String(currentIds?.sourceRevision ?? 'source-revision-unknown')
+              scriptRevision: String(currentIds?.sourceRevision ?? 'source-revision-unknown'),
+              voiceCheckpoint: currentIds?.stages?.voice?.lastRun || null
             });
           }
           if (linkedVoice) {
@@ -4811,7 +4812,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         // revision es el contador general de escrituras del proyecto.
         scriptRevision: String(project?.sourceRevision ?? 'source-revision-unknown'),
         projectRevision: String(project?.revision ?? 'revision-unknown'),
-        projectTitle: String(project?.title || 'Producción KOFFI')
+        projectTitle: String(project?.title || 'Producción KOFFI'),
+        // Conserva el checkpoint original de Chatterbox aunque la restauración posterior marque la voz para revisión.
+        voiceCheckpoint: project?.stages?.voice?.lastRun || null
       };
     }
     async function openAudioDB() {
@@ -4907,25 +4910,46 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return await latestAudioForProject(projectInfo().projectId);
     }
     async function recuperarRevisionAudioSiElTextoCoincide(row, scriptText, ids) {
-      // Compatibilidad segura con locuciones creadas por versiones que guardaban
-      // el contador general del proyecto en lugar de la revisión real del guion.
-      // Solo se corrige el dato si el WAV es integrado y el texto coincide byte por byte.
-      if (!row?.blob || row.source !== 'chatterbox-generation' ||
-          row.scriptRevisionKind !== 'source-revision-v1' ||
-          !row.scriptTextSha256 || !scriptText || !ids?.scriptRevision) return row;
+      // Recuperación estricta: nunca basta con el nombre, la duración o la huella del WAV.
+      // Se exige origen Chatterbox y una huella del TEXTO que coincida exactamente.
+      if (!row?.blob || row.source !== 'chatterbox-generation' || !scriptText || !ids?.scriptRevision) return row;
       const currentHash = await sha256Text(scriptText);
-      if (row.scriptTextSha256 !== currentHash ||
-          String(row.scriptRevision) === String(ids.scriptRevision)) return row;
+      let recordedTextHash = row.scriptTextSha256 || null;
+      let recordedRevision = row.scriptRevision || null;
+      let recoverySource = 'audio-record';
+
+      // Compatibilidad con el esquema anterior: el checkpoint de voz conserva el requestId,
+      // la revisión y el hash del guion registrados cuando Chatterbox generó este WAV.
+      // Solo se acepta si el requestId identifica exactamente este mismo registro.
+      if (!recordedTextHash || !recordedRevision || row.scriptRevisionKind !== 'source-revision-v1') {
+        const checkpoint = ids.voiceCheckpoint || null;
+        const audioRequestId = String(row.requestId || row.id || '');
+        const checkpointRequestId = String(checkpoint?.requestId || '');
+        if (checkpoint?.source !== 'chatterbox-generation' ||
+            !audioRequestId || audioRequestId !== checkpointRequestId ||
+            !checkpoint.scriptTextSha256 || !checkpoint.scriptRevision) return row;
+        recordedTextHash = String(checkpoint.scriptTextSha256);
+        recordedRevision = String(checkpoint.scriptRevision);
+        recoverySource = 'core-voice-checkpoint';
+      }
+      if (recordedTextHash !== currentHash) return row;
+      if (String(recordedRevision) === String(ids.scriptRevision) &&
+          row.scriptRevisionKind === 'source-revision-v1' &&
+          row.scriptTextSha256 === currentHash) return row;
+
       const recovered = {
         ...row,
-        legacyRecordedScriptRevision: row.scriptRevision,
-        scriptRevision: ids.scriptRevision,
+        legacyRecordedScriptRevision: row.scriptRevision || recordedRevision,
+        scriptRevision: String(ids.scriptRevision),
         scriptRevisionKind: 'source-revision-v1',
-        revisionRecoveredBy: 'exact-script-text-match-v1',
+        scriptTextSha256: currentHash,
+        revisionRecoveredBy: recoverySource === 'core-voice-checkpoint'
+          ? 'exact-script-text-match-via-core-voice-checkpoint-v1'
+          : 'exact-script-text-match-v1',
         revisionRecoveredAt: new Date().toISOString()
       };
       await writeAudioRecord(recovered);
-      console.info('KOFFI: locución integrada recuperada; el texto coincide exactamente con el guion actual.');
+      console.info('KOFFI: locución integrada recuperada mediante coincidencia exacta del texto del guion.');
       return recovered;
     }
     // Permite que la guía de montaje use exactamente la misma verificación segura que el renderizador.
