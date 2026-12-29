@@ -292,6 +292,14 @@
             <button type="button" class="btn-main" style="margin-top:8px;" id="btn-generar-plan-montaje" onclick="window.koffiEjecutarPlanMontajeDesdeBoton()">GENERAR PLAN DE MONTAJE</button>
             <button type="button" class="btn-secondary" style="margin-top:8px;" onclick="descargarPlanMontaje()" id="montage-plan-download" disabled>EXPORTAR PLAN JSON</button>
             <div id="montage-plan-output" style="margin-top:10px;" aria-live="polite"><p style="font-size:11px;color:#71717a;">El plan aparecerá aquí cuando lo generes.</p></div>
+            <div style="border-top:1px solid #27272a;margin-top:12px;padding-top:12px;">
+              <strong style="font-size:12px;color:#fff;">🎧 Identidad de la locución</strong>
+              <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">KOFFI verifica la huella SHA-256 del audio, independientemente del nombre del archivo. Si necesitas usar otro WAV, puedes adjuntarlo manualmente a esta producción.</p>
+              <label class="input-label" for="koffi-manual-audio-file" style="display:block;margin-top:9px;">Seleccionar archivo de audio WAV</label>
+              <input id="koffi-manual-audio-file" type="file" accept=".wav,audio/wav,audio/x-wav,audio/*" style="width:100%;margin-top:6px;color:#d4d4d8;font-size:11px;">
+              <button type="button" class="btn-secondary" id="koffi-manual-audio-attach" style="margin-top:8px;" onclick="window.koffiAttachAudioManual()">ADJUNTAR LOCUCIÓN A ESTA PRODUCCIÓN</button>
+              <div id="koffi-manual-audio-status" style="font-size:11px;color:#a1a1aa;margin-top:8px;" aria-live="polite">La locución actual se conserva. La adjunción manual solo se utiliza si seleccionas un archivo y confirmas.</div>
+            </div>
           </div>
         </div>
         <div class="card-item" style="border-color:#3f3f46;">
@@ -3114,7 +3122,13 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const audioNote = document.createElement('p');
         audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
         audioNote.textContent = linkedVoice
-          ? '✓ Locución vinculada: ' + (linkedVoice.filename || 'audio WAV recuperado') + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · archivo recuperado; duración no disponible en metadatos.') + ' Los tiempos individuales por escena siguen siendo estimaciones.'
+          ? '✓ Locución vinculada: ' + (linkedVoice.displayName || linkedVoice.filename || 'audio WAV recuperado')
+            + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · duración no disponible.')
+            + ' Huella SHA-256 verificada.'
+            + (linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
+              ? (String(linkedVoice.scriptRevision) === String(projectInfo().scriptRevision) ? ' Revisión del guion coincidente.' : ' ⚠️ El audio pertenece a otra revisión del guion.')
+              : ' Revisión de guion no registrada; no se puede certificar su correspondencia.')
+            + ' Los tiempos individuales por escena siguen siendo estimaciones.'
           : '⚠️ Locución no vinculada: ' + voiceLinkNote + ' Los tiempos son estimaciones por texto.';
         intro.append(heading, summaryText, audioNote);
         panel.appendChild(intro);
@@ -4778,7 +4792,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       } catch (_) {}
       return {
         projectId: project?.projectId || 'koffi-personal-production',
-        scriptRevision: String(project?.revision || 'revision-unknown')
+        scriptRevision: String(project?.revision || 'revision-unknown'),
+        projectTitle: String(project?.title || 'Producción KOFFI')
       };
     }
     async function openAudioDB() {
@@ -4793,17 +4808,45 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacenamiento de audio.'));
       });
     }
-    async function saveAudio(blob, metadata) {
+    async function sha256Blob(blob) {
+      if (!window.crypto?.subtle) throw new Error('Este navegador no permite calcular la huella SHA-256.');
+      const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    async function writeAudioRecord(record) {
       const db = await openAudioDB();
       try {
         await new Promise((resolve, reject) => {
           const tx = db.transaction(DB_STORE, 'readwrite');
-          tx.objectStore(DB_STORE).put({ ...metadata, blob });
+          tx.objectStore(DB_STORE).put(record);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('No se pudo actualizar el registro del audio.'));
+          tx.onabort = () => reject(tx.error || new Error('Se canceló la actualización del registro.'));
+        });
+      } finally { db.close(); }
+    }
+    async function saveAudio(blob, metadata) {
+      const sha256 = await sha256Blob(blob);
+      const db = await openAudioDB();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(DB_STORE, 'readwrite');
+          tx.objectStore(DB_STORE).put({ ...metadata, blob, sha256, hashAlgorithm: 'SHA-256', identityVerifiedAt: new Date().toISOString() });
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error || new Error('No se pudo guardar el audio.'));
           tx.onabort = () => reject(tx.error || new Error('Se canceló el guardado del audio.'));
         });
       } finally { db.close(); }
+    }
+    async function verifyAudioRecord(row) {
+      if (!row?.blob) throw new Error('El registro no contiene un archivo de audio.');
+      const actualHash = await sha256Blob(row.blob);
+      if (row.sha256 && row.sha256 !== actualHash) throw new Error('La huella SHA-256 no coincide. El archivo no se utilizará para este montaje.');
+      if (!row.sha256) {
+        row = { ...row, sha256: actualHash, hashAlgorithm: 'SHA-256', identityVerifiedAt: new Date().toISOString() };
+        await writeAudioRecord(row);
+      }
+      return { ...row, identityStatus: 'verified' };
     }
     async function latestAudioForProject(activeProjectId) {
       const db = await openAudioDB();
@@ -4816,7 +4859,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
         const byDate = (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
         const exact = rows.filter(row => row && row.projectId === activeProjectId && row.blob).sort(byDate);
-        if (exact.length) return exact[0];
+        if (exact.length) return await verifyAudioRecord(exact[0]);
 
         // Compatibilidad con audios creados por la versión anterior, que consultaba
         // getActive() como método estático y los guardaba bajo el ID genérico.
@@ -4830,7 +4873,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             tx.onerror = () => reject(tx.error || new Error('No se pudo asociar la locución existente al proyecto.'));
             tx.onabort = () => reject(tx.error || new Error('Se canceló la asociación de la locución.'));
           });
-          return adopted;
+          return await verifyAudioRecord(adopted);
         }
         return null;
       } finally { db.close(); }
@@ -4950,10 +4993,49 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       try {
         const row = await latestAudio();
         if (row?.blob) {
-          showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString());
+          const revisionNote = row.scriptRevision && row.scriptRevision !== 'revision-unknown'
+            ? 'Revisión del guion: ' + row.scriptRevision
+            : 'Revisión del guion: no registrada (audio heredado o externo).';
+          showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
+            + '\\nHuella SHA-256 verificada: ' + row.sha256 + '\\n' + revisionNote);
         }
-      } catch (_) {}
+      } catch (error) {
+        status('⚠️ No se pudo verificar la identidad del audio: ' + (error.message || String(error)));
+      }
     }
+    window.koffiAttachAudioManual = async function () {
+      const input = el('koffi-manual-audio-file');
+      const button = el('koffi-manual-audio-attach');
+      const note = el('koffi-manual-audio-status');
+      const file = input?.files?.[0];
+      const say = message => { if (note) note.textContent = message; };
+      if (!file) { say('Selecciona primero un archivo de audio.'); return; }
+      if (!file.name.toLowerCase().endsWith('.wav') && file.type && !file.type.toLowerCase().includes('wav')) {
+        say('Formato no admitido: selecciona un archivo WAV.');
+        return;
+      }
+      const ids = projectInfo();
+      if (button) { button.disabled = true; button.textContent = '⏳ VERIFICANDO Y ASOCIANDO…'; }
+      try {
+        const requestId = window.crypto?.randomUUID ? window.crypto.randomUUID() : ('koffi-manual-' + Date.now());
+        await saveAudio(file, {
+          id: requestId, projectId: ids.projectId, requestId, scriptRevision: ids.scriptRevision,
+          filename: file.name, displayName: ids.projectTitle + ' · locución adjuntada',
+          source: 'manual-attachment', createdAt: new Date().toISOString(), mimeType: file.type || 'audio/wav'
+        });
+        const row = await latestAudioForProject(ids.projectId);
+        if (!row?.blob) throw new Error('El archivo se guardó, pero no se pudo recuperar.');
+        showAudio(row.blob, row.filename, 'Adjuntado manualmente a: ' + ids.projectTitle
+          + '\\nRevisión del guion asociada: ' + ids.scriptRevision
+          + '\\nHuella SHA-256 verificada: ' + row.sha256);
+        say('✓ Locución adjuntada y verificada. KOFFI la ha asociado a esta producción y a la revisión actual del guion.');
+        if (typeof window.koffiEjecutarPlanMontajeDesdeBoton === 'function') await window.koffiEjecutarPlanMontajeDesdeBoton();
+      } catch (error) {
+        say('No se pudo adjuntar la locución: ' + (error.message || String(error)));
+      } finally {
+        if (button) { button.disabled = false; button.textContent = 'ADJUNTAR LOCUCIÓN A ESTA PRODUCCIÓN'; }
+      }
+    };
     window.koffiChatterboxConnect = async function () {
       const { url: rawUrl, token } = connectionValues();
       const button = el('koffi-chatterbox-connect');
