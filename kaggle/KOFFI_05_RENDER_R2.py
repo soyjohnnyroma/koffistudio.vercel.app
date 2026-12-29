@@ -88,9 +88,14 @@ async def _koffi_render_video_r2(
     canonical_script = script.replace("\r\n", "\n").replace("\r", "\n")
     canonical_script = unicodedata.normalize("NFC", canonical_script)
     expected_hash = hashlib.sha256(canonical_script.encode("utf-8")).hexdigest()
+    # Compatibilidad con clientes anteriores que calculaban SHA-256 sobre el texto
+    # UTF-8 original, sin canonicalizar saltos de línea/Unicode. Ambos hashes
+    # siguen verificando exactamente el texto recibido en esta misma petición.
+    raw_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", scriptTextSha256 or ""):
         raise HTTPException(status_code=400, detail="La huella del guion no tiene un formato válido.")
-    if not secrets.compare_digest(expected_hash, scriptTextSha256):
+    if not (secrets.compare_digest(expected_hash, scriptTextSha256)
+            or secrets.compare_digest(raw_hash, scriptTextSha256)):
         raise HTTPException(status_code=409, detail="La huella del texto recibido no coincide con el guion enviado.")
 
     # Contrato compartido con index.html: aceptar verificación técnica automática
