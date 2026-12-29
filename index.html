@@ -3036,6 +3036,50 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           });
         }
         if (coreActiveProjectId !== projectId) return;
+
+        // Vincular la locución Chatterbox guardada para esta misma producción.
+        // Se consulta el mismo IndexedDB que utiliza la pestaña 4 y el renderizador.
+        let linkedVoice = null;
+        let actualAudioSeconds = null;
+        let voiceLinkNote = 'No se encontró una locución guardada para esta producción.';
+        let audioDb = null;
+        try {
+          audioDb = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('koffi_studio_chatterbox_audio_v1', 1);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacenamiento de audio.'));
+          });
+          const rows = await new Promise((resolve, reject) => {
+            const tx = audioDb.transaction('audio', 'readonly');
+            const request = tx.objectStore('audio').getAll();
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error || new Error('No se pudo leer la locución guardada.'));
+          });
+          const matches = rows
+            .filter(row => row && row.projectId === projectId && row.blob)
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          linkedVoice = matches[0] || null;
+          if (linkedVoice) {
+            voiceLinkNote = 'Locución recuperada de esta producción.';
+            const audioUrl = URL.createObjectURL(linkedVoice.blob);
+            try {
+              actualAudioSeconds = await new Promise(resolve => {
+                const audio = new Audio();
+                audio.preload = 'metadata';
+                audio.onloadedmetadata = () => resolve(Number.isFinite(audio.duration) ? audio.duration : null);
+                audio.onerror = () => resolve(null);
+                audio.src = audioUrl;
+              });
+            } finally {
+              URL.revokeObjectURL(audioUrl);
+            }
+          }
+        } catch (audioError) {
+          voiceLinkNote = 'No se pudo comprobar la locución: ' + (audioError.message || String(audioError));
+        } finally {
+          if (audioDb) audioDb.close();
+        }
+        if (coreActiveProjectId !== projectId) return;
         const missing = planScenes.filter(scene => !scene.selectedVisual.availableInThisBrowser).length;
         const totalSeconds = planScenes.reduce((sum, scene) => sum + (scene.estimatedVoiceDurationSeconds || 0), 0);
         koffiMontagePlan = {
@@ -3043,14 +3087,26 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           projectId: projectId,
           createdAt: new Date().toISOString(),
           status: missing ? 'partial' : 'ready',
-          voiceTrack: {
+          voiceTrack: linkedVoice ? {
+            status: 'linked',
+            filename: linkedVoice.filename || 'Locución Chatterbox WAV',
+            requestId: linkedVoice.requestId || linkedVoice.id || null,
+            scriptRevision: linkedVoice.scriptRevision || null,
+            createdAt: linkedVoice.createdAt || null,
+            mimeType: linkedVoice.mimeType || linkedVoice.blob.type || 'audio/wav',
+            actualDurationSeconds: actualAudioSeconds
+          } : {
             status: 'not-linked',
-            note: 'Este plan aún no contiene un archivo de voz ni marcas de tiempo reales.'
+            note: voiceLinkNote
           },
           durationSummary: {
             estimatedScriptSeconds: totalSeconds,
             estimatedScriptMinutes: Math.round(totalSeconds / 6) / 10,
-            basis: 'Suma de estimaciones por fragmento a ' + PALABRAS_POR_MIN + ' palabras/minuto.'
+            actualAudioSeconds: actualAudioSeconds,
+            actualAudioMinutes: actualAudioSeconds != null ? Math.round(actualAudioSeconds / 6) / 10 : null,
+            basis: actualAudioSeconds != null
+              ? 'Duración real leída de los metadatos del WAV; las duraciones por escena siguen siendo estimaciones.'
+              : 'Suma de estimaciones por fragmento a ' + PALABRAS_POR_MIN + ' palabras/minuto.'
           },
           sceneCount: planScenes.length,
           missingVisualCount: missing,
@@ -3069,7 +3125,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         summaryText.textContent = planScenes.length + ' escenas · duración estimada del guion: ' + Math.floor(totalSeconds / 60) + ' min ' + (totalSeconds % 60) + ' s. Este plan organiza los recursos para el renderizado automático.';
         const audioNote = document.createElement('p');
         audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
-        audioNote.textContent = 'Locución: todavía no está vinculada. Los tiempos son estimaciones por texto, no marcas de tiempo del audio.';
+        audioNote.textContent = linkedVoice
+          ? '✓ Locución vinculada: ' + (linkedVoice.filename || 'audio WAV recuperado') + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · archivo recuperado; duración no disponible en metadatos.') + ' Los tiempos individuales por escena siguen siendo estimaciones.'
+          : '⚠️ Locución no vinculada: ' + voiceLinkNote + ' Los tiempos son estimaciones por texto.';
         intro.append(heading, summaryText, audioNote);
         panel.appendChild(intro);
         planScenes.forEach((scene, index) => {
