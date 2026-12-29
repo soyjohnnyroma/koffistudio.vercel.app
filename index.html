@@ -4851,7 +4851,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     }
     async function sha256Text(text) {
       if (!window.crypto?.subtle) throw new Error('Este navegador no permite calcular la huella SHA-256 del guion.');
-      const bytes = new TextEncoder().encode(String(text || ''));
+      // Canonicalización compartida con la API: saltos LF y Unicode NFC.
+      const canonicalText = String(text || '').replace(/\\r\\n?/g, '\\n').normalize('NFC');
+      const bytes = new TextEncoder().encode(canonicalText);
       const digest = await window.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
     }
