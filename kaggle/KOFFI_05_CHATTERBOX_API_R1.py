@@ -12,6 +12,7 @@ from uuid import uuid4
 from datetime import datetime, timezone
 from typing import Optional, List
 import secrets
+import hashlib
 import subprocess
 import time
 import re
@@ -187,12 +188,24 @@ def chatterbox_generate(
 
 
 @app_chatterbox.post("/render")
+@app_chatterbox.post("/render-v2")
 async def chatterbox_render_video(
     images: List[UploadFile] = File(...),
     audio: UploadFile = File(...),
     script: str = Form(...),
     projectId: str = Form("koffi-personal-production"),
     aspectRatio: str = Form("9:16"),
+    scriptRevision: str = Form(""),
+    audioScriptRevision: str = Form(""),
+    scriptTextSha256: str = Form(""),
+    audioScriptTextSha256: str = Form(""),
+    audioSource: str = Form(""),
+    audioCorrespondenceStatus: str = Form(""),
+    audioUserConfirmationAt: str = Form(""),
+    audioSha256: str = Form(""),
+    audioConfirmationAudioSha256: str = Form(""),
+    sceneWeights: str = Form("[]"),
+    brandText: str = Form("ser estoico canal"),
     authorization: Optional[str] = Header(default=None),
 ):
     """Render automático vertical: imágenes elegidas + WAV + subtítulos estimados."""
@@ -200,7 +213,24 @@ async def chatterbox_render_video(
     if not authorization or not secrets.compare_digest(authorization, esperado):
         raise HTTPException(status_code=401, detail="Credencial de KOFFI no válida.")
     if aspectRatio != "9:16":
-        raise HTTPException(status_code=400, detail="R1 admite únicamente formato vertical 9:16.")
+        raise HTTPException(status_code=400, detail="R2 admite únicamente formato vertical 9:16.")
+    script_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    if not scriptTextSha256 or not secrets.compare_digest(script_hash, scriptTextSha256):
+        raise HTTPException(status_code=409, detail="La huella SHA-256 del guion no coincide con el texto recibido.")
+    if audioSource != "chatterbox-generation":
+        raise HTTPException(status_code=409, detail="La locución no está identificada como generación Chatterbox.")
+    if audioCorrespondenceStatus == "technically-verified":
+        if not audioScriptRevision or audioScriptRevision != scriptRevision or not audioScriptTextSha256 or not secrets.compare_digest(audioScriptTextSha256, script_hash):
+            raise HTTPException(status_code=409, detail="La verificación técnica de la locución no es válida.")
+    elif audioCorrespondenceStatus == "user-confirmed-not-technically-verified":
+        if not audioUserConfirmationAt or len(audioSha256) != 64 or not secrets.compare_digest(audioSha256, audioConfirmationAudioSha256):
+            raise HTTPException(status_code=409, detail="La confirmación del usuario no corresponde al WAV enviado.")
+        try:
+            datetime.fromisoformat(audioUserConfirmationAt.replace("Z", "+00:00"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="La fecha de confirmación de la locución no es válida.")
+    else:
+        raise HTTPException(status_code=409, detail="Falta una correspondencia válida entre el guion y la locución.")
     if not 1 <= len(images) <= 18:
         raise HTTPException(status_code=400, detail="Selecciona entre 1 y 18 imágenes.")
     ffmpeg = shutil.which("ffmpeg")
@@ -241,8 +271,8 @@ async def chatterbox_render_video(
             vf = (
                 "scale=1080:1920:force_original_aspect_ratio=increase,"
                 "crop=1080:1920,"
-                "zoompan=z='min(zoom+0.00045,1.07)':"
-                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                "zoompan=z='max(1.0,1.07-on*0.00045)':"
+                "x='iw/2-(iw/zoom/2)+sin(on/90)*4':y='ih/2-(ih/zoom/2)+cos(on/120)*3':"
                 f"d=1:s=1080x1920:fps=30,trim=duration={duration:.4f},setpts=PTS-STARTPTS,format=yuv420p"
             )
             command = [
@@ -269,10 +299,10 @@ async def chatterbox_render_video(
         chunks = []
         for sentence in sentences:
             words = sentence.split()
-            for start in range(0, len(words), 7):
-                chunks.append(" ".join(words[start:start+7]))
+            for start in range(0, len(words), 5):
+                chunks.append(" ".join(words[start:start+5]).lower())
         if not chunks:
-            chunks = ["Ser Estoico"]
+            chunks = ["ser estoico canal"]
         weights = [max(1, len(x.split())) for x in chunks]
         weight_total = sum(weights)
         def stamp(value):
@@ -293,10 +323,10 @@ async def chatterbox_render_video(
         has_subtitles = " subtitles " in filters.stdout or " subtitles " in filters.stderr
         if has_subtitles:
             subtitle_filter = "subtitles=" + str(srt_path).replace("\\", "/").replace(":", "\\:")
-            subtitle_filter += ":force_style='FontName=Arial,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=5,MarginV=0'"
-            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-vf", subtitle_filter, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
+            subtitle_filter += ":force_style='FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=1,Shadow=0,Alignment=5,MarginV=0'"
+            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-vf", subtitle_filter + ",noise=alls=3:allf=t+u,drawtext=text='ser estoico canal':fontcolor=white@0.72:fontsize=22:x=w-tw-42:y=48", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
         else:
-            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
+            final_cmd = [ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path), "-vf", "noise=alls=3:allf=t+u,drawtext=text='ser estoico canal':fontcolor=white@0.72:fontsize=22:x=w-tw-42:y=48", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-t", f"{total_duration:.3f}", "-movflags", "+faststart", str(output_path)]
         final = subprocess.run(final_cmd, capture_output=True, text=True, timeout=max(300, int(total_duration*40)))
         if final.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 2048:
             raise RuntimeError("Falló la exportación MP4: " + final.stderr[-1000:])
