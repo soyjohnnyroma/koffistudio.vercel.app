@@ -5004,7 +5004,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             ? 'Revisión del guion: ' + row.scriptRevision
             : 'Revisión del guion: no registrada (audio heredado o externo).';
           showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
-            + '\\nHuella SHA-256 verificada: ' + row.sha256 + '\\n' + revisionNote);
+            + '\nHuella SHA-256 verificada: ' + row.sha256 + '\n' + revisionNote);
         }
       } catch (error) {
         status('⚠️ No se pudo verificar la identidad del audio: ' + (error.message || String(error)));
@@ -5017,7 +5017,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const file = input?.files?.[0];
       const say = message => { if (note) note.textContent = message; };
       if (!file) { say('Selecciona primero un archivo de audio.'); return; }
-      const isWav = /\\.wav$/i.test(file.name) || /audio\\/(wav|x-wav)/i.test(file.type || '');
+      const isWav = /\.wav$/i.test(file.name) || /audio\/(wav|x-wav)/i.test(file.type || '');
       if (!isWav) {
         say('Formato no admitido: selecciona un archivo WAV.');
         return;
@@ -5034,8 +5034,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const row = await latestAudioForProject(ids.projectId);
         if (!row?.blob) throw new Error('El archivo se guardó, pero no se pudo recuperar.');
         showAudio(row.blob, row.filename, 'Adjuntado manualmente a: ' + ids.projectTitle
-          + '\\nRevisión del guion asociada: ' + ids.scriptRevision
-          + '\\nHuella SHA-256 verificada: ' + row.sha256);
+          + '\nRevisión del guion asociada: ' + ids.scriptRevision
+          + '\nHuella SHA-256 verificada: ' + row.sha256);
         say('✓ Locución adjuntada y verificada. KOFFI la ha asociado a esta producción y a la revisión actual del guion.');
         if (typeof window.koffiEjecutarPlanMontajeDesdeBoton === 'function') await window.koffiEjecutarPlanMontajeDesdeBoton();
       } catch (error) {
