@@ -1587,7 +1587,7 @@ Devuelve ÚNICAMENTE un arreglo JSON válido con el siguiente formato exacto, si
         const currentStage = active?.currentStage || 'script';
         const stageStatus = active?.stages?.[currentStage]?.status || 'pending';
         const stageLabel = { pending: 'pendiente', in_progress: 'en curso', needs_user: 'requiere acción', needs_review: 'revisión', completed: 'completada', blocked: 'bloqueada', stale: 'desactualizada' }[stageStatus] || stageStatus;
-        status.textContent = active ? `Rev. ${active.revision} · ${active.status === 'draft' ? 'Borrador' : active.status} · ${stageNames[currentStage] || currentStage}: ${stageLabel}` : 'Sin producción activa';
+        status.textContent = active ? `Registro ${active.revision} · Guion r${active.sourceRevision || 1} · ${active.status === 'draft' ? 'Borrador' : active.status} · ${stageNames[currentStage] || currentStage}: ${stageLabel}` : 'Sin producción activa';
         coreRenderPipeline();
       }
     }
@@ -4799,7 +4799,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       } catch (_) {}
       return {
         projectId: project?.projectId || 'koffi-personal-production',
-        scriptRevision: String(project?.revision || 'revision-unknown'),
+        // sourceRevision cambia solo cuando cambia la versión del guion.
+        // revision es el contador general de escrituras del proyecto.
+        scriptRevision: String(project?.sourceRevision ?? 'source-revision-unknown'),
+        projectRevision: String(project?.revision ?? 'revision-unknown'),
         projectTitle: String(project?.title || 'Producción KOFFI')
       };
     }
@@ -4818,6 +4821,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     async function sha256Blob(blob) {
       if (!window.crypto?.subtle) throw new Error('Este navegador no permite calcular la huella SHA-256.');
       const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    async function sha256Text(text) {
+      if (!window.crypto?.subtle) throw new Error('Este navegador no permite calcular la huella SHA-256 del guion.');
+      const bytes = new TextEncoder().encode(String(text || ''));
+      const digest = await window.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
     }
     async function writeAudioRecord(record) {
@@ -4892,13 +4901,15 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     window.koffiRenderVideoDesdePestaña5 = async function () {
       const output = el('koffi-render-result');
       const button = el('koffi-render-video');
-      const say = (message) => { if (output) output.textContent = message; };
+      const say = message => { if (output) output.textContent = message; };
       const url = (localStorage.getItem(URL_KEY) || '').replace(/\/+$/, '');
       const token = localStorage.getItem(TOKEN_KEY) || '';
       if (!url || !token) { say('Primero conecta Chatterbox en la pestaña 4 y guarda la conexión.'); return; }
-      const projectId = projectInfo().projectId;
-      const script = (el('script-console')?.value || '').trim();
+      const ids = projectInfo();
+      const projectId = ids.projectId;
+      const script = String(el('script-console')?.value || '').trim();
       if (!script) { say('No se encontró el guion de la producción activa.'); return; }
+      if (ids.scriptRevision === 'source-revision-unknown') { say('No se pudo identificar la revisión real del guion.'); return; }
       const selected = (Array.isArray(window.escenasGuardadas) ? window.escenasGuardadas : (typeof escenasGuardadas !== 'undefined' ? escenasGuardadas : []))
         .map((scene, index) => ({scene,index}))
         .filter(x => ['batch','scene-test'].includes(x.scene.selectedVisualSource))
@@ -4907,13 +4918,26 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       if (button) { button.disabled = true; button.textContent = '⏳ PREPARANDO ARCHIVOS…'; }
       try {
         const audioRow = await latestAudio();
-        if (!audioRow?.blob) throw new Error('No se encontró una locución guardada para esta producción. El audio debe estar en la pestaña 4.');
+        if (!audioRow?.blob) throw new Error('No se encontró una locución guardada para esta producción.');
+        const currentScriptHash = await sha256Text(script);
+        const audioVerified = audioRow.source === 'chatterbox-generation' &&
+          audioRow.scriptRevisionKind === 'source-revision-v1' &&
+          String(audioRow.scriptRevision) === String(ids.scriptRevision) &&
+          audioRow.scriptTextSha256 === currentScriptHash;
+        if (!audioVerified) {
+          throw new Error('La locución está disponible, pero no tiene trazabilidad completa con el guion actual. Genera una vez la locución desde la pestaña 4; no se utilizará un WAV externo o de revisión desconocida.');
+        }
         const imageDb = await abrirKoffiImageDB();
         const form = new FormData();
         form.append('audio', audioRow.blob, audioRow.filename || 'KOFFI_SEC-KOFFI.wav');
         form.append('script', script);
         form.append('projectId', projectId);
         form.append('aspectRatio', '9:16');
+        form.append('scriptRevision', ids.scriptRevision);
+        form.append('audioScriptRevision', String(audioRow.scriptRevision));
+        form.append('scriptTextSha256', currentScriptHash);
+        form.append('audioScriptTextSha256', String(audioRow.scriptTextSha256));
+        form.append('audioSource', String(audioRow.source));
         const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\s+/).filter(Boolean).length));
         form.append('sceneWeights', JSON.stringify(sceneWeights));
         form.append('brandText', 'ser estoico canal');
@@ -4931,11 +4955,15 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           form.append('images', record.blob, 'escena-'+String(i+1).padStart(2,'0')+'.png');
         }
         imageDb.close();
-        say('Enviando '+selected.length+' imágenes y la locución al renderizador FFmpeg… Mantén Kaggle activo.');
+        say('Trazabilidad del guion y la locución verificada. Enviando '+selected.length+' imágenes al renderizador R2… Mantén Kaggle activo.');
         if (button) button.textContent = '🎞️ RENDERIZANDO VIDEO…';
-        const response = await fetch(url + '/render', {method:'POST',headers:{'Authorization':'Bearer '+token,'ngrok-skip-browser-warning':'true'},body:form});
+        const response = await fetch(url + '/render-v2', {
+          method:'POST',
+          headers:{'Authorization':'Bearer '+token,'ngrok-skip-browser-warning':'true'},
+          body:form
+        });
         if (!response.ok) {
-          let message='El renderizador devolvió HTTP '+response.status+'.';
+          let message='El renderizador R2 devolvió HTTP '+response.status+'.';
           try { const data=await response.json(); message=data.detail||data.error||message; } catch (_) {}
           throw new Error(message);
         }
@@ -4951,7 +4979,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         link.href=videoUrl; link.download='KOFFI_'+projectId.replace(/[^a-z0-9_-]/gi,'_')+'_VIDEO_9x16.mp4';
         link.textContent='⬇ DESCARGAR VIDEO MP4'; link.style.cssText='color:#10b981;font-weight:700;font-size:12px;';
         const note=document.createElement('p');
-        note.textContent='✓ Renderizado recibido. Reproduce el video y descarga el MP4 para conservar una copia.';
+        note.textContent='✓ MP4 recibido. Reproduce y revisa subtítulos, marca y sincronía antes de dar la entrega por finalizada.';
         note.style.cssText='font-size:11px;color:#10b981;';
         wrap.append(player,note,link);
         if (output) output.replaceChildren(wrap);
@@ -4966,15 +4994,29 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           });
           await new Promise((resolve,reject)=>{
             const tx=db.transaction('videos','readwrite');
-            tx.objectStore('videos').put({id:projectId,projectId,blob:videoBlob,createdAt:new Date().toISOString(),filename:link.download,sha256:videoSha256,hashAlgorithm:'SHA-256',identityVerifiedAt:new Date().toISOString(),scriptRevision:projectInfo().scriptRevision,captionProfile:'ser-estoico-lowercase-center-v1'});
+            tx.objectStore('videos').put({
+              id:projectId,projectId,blob:videoBlob,createdAt:new Date().toISOString(),
+              filename:link.download,sha256:videoSha256,hashAlgorithm:'SHA-256',
+              identityVerifiedAt:new Date().toISOString(),scriptRevision:ids.scriptRevision,
+              captionProfile:'ser-estoico-semantic-v2',brandText:'ser estoico canal'
+            });
             tx.oncomplete=resolve; tx.onerror=()=>reject(tx.error);
           });
           db.close();
           videoPersisted = true;
         } catch (storageError) { console.warn('KOFFI: video listo pero no persistido localmente:',storageError); }
         if (typeof coreActualizarEtapa === 'function') {
-          coreActualizarEtapa('editing', 'completed', { renderReceived: true, projectId, scriptRevision: projectInfo().scriptRevision, scenes: selected.length, durationSeconds: audioRow.blob ? 'measured-from-audio' : null, videoSha256, persisted: videoPersisted, completedAt: new Date().toISOString() });
-          coreActualizarEtapa('delivery', 'needs_review', { renderReceived: true, persisted: videoPersisted, filename: link.download, videoSha256, captionProfile: 'ser-estoico-lowercase-center-v1', completedAt: new Date().toISOString() });
+          coreActualizarEtapa('editing', 'completed', {
+            renderReceived:true,projectId,scriptRevision:ids.scriptRevision,scenes:selected.length,
+            durationSeconds:'measured-from-audio',videoSha256,persisted:videoPersisted,
+            captionProfile:'ser-estoico-semantic-v2',brandText:'ser estoico canal',
+            completedAt:new Date().toISOString()
+          });
+          coreActualizarEtapa('delivery', 'needs_review', {
+            renderReceived:true,persisted:videoPersisted,filename:link.download,videoSha256,
+            captionProfile:'ser-estoico-semantic-v2',brandText:'ser estoico canal',
+            completedAt:new Date().toISOString()
+          });
         }
       } catch (error) {
         say('No se pudo completar el renderizado: '+(error.message||String(error)));
@@ -5057,15 +5099,41 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     async function restoreAudio() {
       try {
         const row = await latestAudio();
-        if (row?.blob) {
-          const revisionNote = row.scriptRevision && row.scriptRevision !== 'revision-unknown'
-            ? 'Revisión del guion: ' + row.scriptRevision
-            : 'Revisión del guion: no registrada (audio heredado o externo).';
-          showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
-            + '\nHuella SHA-256 verificada: ' + row.sha256 + '\n' + revisionNote);
-          const ids = projectInfo();
-          const revisionMatch = row.scriptRevision && row.scriptRevision !== 'revision-unknown' && String(row.scriptRevision) === String(ids.scriptRevision);
-          if (typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', revisionMatch ? 'completed' : 'needs_review', { source: row.source || 'persisted-audio', filename: row.filename, requestId: row.requestId || row.id, sha256: row.sha256, identityVerified: true, revisionMatch, restoredAt: new Date().toISOString() });
+        if (!row?.blob) return;
+        const ids = projectInfo();
+        const scriptText = String(el('script-console')?.value || '').trim();
+        const currentScriptHash = scriptText ? await sha256Text(scriptText) : null;
+        const sourceIsIntegrated = row.source === 'chatterbox-generation';
+        const revisionIsTraceable = row.scriptRevisionKind === 'source-revision-v1' &&
+          row.scriptRevision && String(row.scriptRevision) === String(ids.scriptRevision);
+        const textIsIdentical = !!currentScriptHash && !!row.scriptTextSha256 &&
+          row.scriptTextSha256 === currentScriptHash;
+        const voiceVerified = sourceIsIntegrated && revisionIsTraceable && textIsIdentical;
+        const sourceLabel = sourceIsIntegrated
+          ? 'Generada desde KOFFI Studio · Chatterbox'
+          : (row.source === 'manual-attachment' ? 'Adjuntada manualmente · origen externo/no acreditado' : 'Origen de generación no acreditado');
+        const revisionNote = revisionIsTraceable
+          ? 'Revisión de guion: r' + row.scriptRevision
+          : 'Revisión de guion: no verificable con el esquema anterior.';
+        showAudio(row.blob, row.filename,
+          'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
+          + '\nOrigen: ' + sourceLabel
+          + '\nHuella SHA-256 del archivo: verificada'
+          + '\n' + revisionNote
+          + '\nCorrespondencia exacta con el guion actual: ' + (textIsIdentical ? 'verificada' : 'no verificada'));
+        if (typeof coreActualizarEtapa === 'function') {
+          coreActualizarEtapa('voice', voiceVerified ? 'completed' : 'needs_review', {
+            source: row.source || 'persisted-audio',
+            filename: row.filename,
+            requestId: row.requestId || row.id,
+            sha256: row.sha256,
+            identityVerified: true,
+            sourceRevisionVerified: revisionIsTraceable,
+            scriptTextHashVerified: textIsIdentical,
+            integratedGeneration: sourceIsIntegrated,
+            revisionMatch: voiceVerified,
+            restoredAt: new Date().toISOString()
+          });
         }
       } catch (error) {
         status('⚠️ No se pudo verificar la identidad del audio: ' + (error.message || String(error)));
@@ -5088,17 +5156,39 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       try {
         const requestId = window.crypto?.randomUUID ? window.crypto.randomUUID() : ('koffi-manual-' + Date.now());
         await saveAudio(file, {
-          id: requestId, projectId: ids.projectId, requestId, scriptRevision: ids.scriptRevision,
-          filename: file.name, displayName: file.name,
-          source: 'manual-attachment', createdAt: new Date().toISOString(), mimeType: file.type || 'audio/wav'
+          id: requestId,
+          projectId: ids.projectId,
+          requestId,
+          scriptRevision: ids.scriptRevision,
+          scriptRevisionKind: 'manual-unverified',
+          scriptTextSha256: null,
+          filename: file.name,
+          displayName: file.name,
+          source: 'manual-attachment',
+          createdAt: new Date().toISOString(),
+          mimeType: file.type || 'audio/wav'
         });
         const row = await latestAudioForProject(ids.projectId);
         if (!row?.blob) throw new Error('El archivo se guardó, pero no se pudo recuperar.');
-        showAudio(row.blob, row.filename, 'Adjuntado manualmente a: ' + ids.projectTitle
-          + '\nRevisión del guion asociada: ' + ids.scriptRevision
-          + '\nHuella SHA-256 verificada: ' + row.sha256);
-        say('✓ Locución adjuntada y verificada. KOFFI la ha asociado a esta producción y a la revisión actual del guion.');
-        if (typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', 'completed', { source: 'manual-attachment', filename: file.name, requestId, sha256: row.sha256, scriptRevision: ids.scriptRevision, identityVerified: true, completedAt: new Date().toISOString() });
+        showAudio(row.blob, row.filename,
+          'Adjuntado manualmente a: ' + ids.projectTitle
+          + '\nOrigen: externo/no acreditado'
+          + '\nLa huella SHA-256 del archivo está verificada.'
+          + '\nNo se ha demostrado que se generara desde KOFFI Studio ni que corresponda al texto actual.');
+        say('✓ WAV asociado y huella verificada. La procedencia y su correspondencia con el guion no están acreditadas. Para completar la integración, genera la locución desde la pestaña 4.');
+        if (typeof coreActualizarEtapa === 'function') {
+          coreActualizarEtapa('voice', 'needs_review', {
+            source: 'manual-attachment',
+            filename: file.name,
+            requestId,
+            sha256: row.sha256,
+            identityVerified: true,
+            integratedGeneration: false,
+            sourceRevisionVerified: false,
+            scriptTextHashVerified: false,
+            completedAt: new Date().toISOString()
+          });
+        }
         if (typeof window.koffiEjecutarPlanMontajeDesdeBoton === 'function') await window.koffiEjecutarPlanMontajeDesdeBoton();
       } catch (error) {
         say('No se pudo adjuntar la locución: ' + (error.message || String(error)));
@@ -5185,7 +5275,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         return;
       }
       const ids = projectInfo();
+      if (ids.scriptRevision === 'source-revision-unknown') {
+        status('No se pudo identificar la revisión real del guion. Guarda o recupera la producción antes de generar.');
+        return;
+      }
       const requestId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('koffi-' + Date.now());
+      const scriptTextSha256 = await sha256Text(text);
       const payload = {
         projectId: ids.projectId,
         requestId,
@@ -5197,7 +5292,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         outputFormat: 'wav'
       };
       if (button) button.disabled = true;
-      status('Generando con Chatterbox LATAM…\nEl texto se segmenta con R6.1 y se procesa en KOFFI 05. Mantén Kaggle abierto.');
+      status('Generando con Chatterbox LATAM…\nLa solicitud queda vinculada a la revisión real del guion. Mantén Kaggle abierto.');
       try {
         const response = await fetch(url + '/generate', {
           method: 'POST',
@@ -5225,6 +5320,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             id: requestId,
             projectId: ids.projectId,
             scriptRevision: ids.scriptRevision,
+            scriptRevisionKind: 'source-revision-v1',
+            scriptTextSha256,
             requestId,
             filename,
             displayName: ids.projectTitle + ' · locución Chatterbox',
@@ -5236,9 +5333,24 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         } catch (storageError) {
           console.warn('KOFFI: no se pudo persistir el WAV en IndexedDB:', storageError);
         }
-        showAudio(blob, filename, 'Solicitud: ' + requestId + '\n' + (saved ? 'Guardado local: confirmado.' : 'Guardado local: no disponible; descarga el WAV para conservarlo.'));
-        status('✓ GENERACIÓN COMPLETADA CON CHATTERBOX LATAM.\nAudio: ' + (saved ? 'guardado en este dispositivo' : 'listo para descargar') + '.');
-        if (saved && typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', 'completed', { source: 'chatterbox-generation', filename, requestId, scriptRevision: ids.scriptRevision, completedAt: new Date().toISOString() });
+        showAudio(blob, filename,
+          'Solicitud: ' + requestId
+          + '\nRevisión real del guion: r' + ids.scriptRevision
+          + '\nHuella del texto vinculada: ' + scriptTextSha256
+          + '\n' + (saved ? 'Guardado local: confirmado.' : 'Guardado local: no disponible; descarga el WAV para conservarlo.'));
+        status('✓ GENERACIÓN COMPLETADA CON CHATTERBOX LATAM.\nAudio: ' + (saved ? 'guardado y vinculado a la revisión actual' : 'listo para descargar; persistencia local no confirmada') + '.');
+        if (saved && typeof coreActualizarEtapa === 'function') {
+          coreActualizarEtapa('voice', 'completed', {
+            source: 'chatterbox-generation',
+            filename,
+            requestId,
+            scriptRevision: ids.scriptRevision,
+            scriptTextSha256,
+            scriptRevisionVerified: true,
+            integratedGeneration: true,
+            completedAt: new Date().toISOString()
+          });
+        }
       } catch (error) {
         status('La generación no se completó: ' + (error.message || String(error)));
       } finally {
