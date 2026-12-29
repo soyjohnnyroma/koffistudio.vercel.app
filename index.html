@@ -4885,11 +4885,11 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       try {
         const parsed = new URL(rawUrl);
         if (parsed.protocol !== 'https:' || !parsed.hostname) throw new Error('La dirección debe comenzar por https://');
-        url = parsed.origin.replace(/\\/+$/, '');
+        url = parsed.origin.replace(/\/+$/, '');
       } catch (error) {
         connected = false;
         if (generate) generate.disabled = true;
-        status('No se pudo guardar: introduce una URL HTTPS válida de ngrok.\\n' + (error.message || 'Dirección no válida.'));
+        status('No se pudo guardar: introduce una URL HTTPS válida de ngrok.\n' + (error.message || 'Dirección no válida.'));
         return;
       }
       if (!token) {
@@ -4912,7 +4912,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       connected = false;
       if (generate) generate.disabled = true;
       if (button) { button.disabled = true; button.textContent = '⏳ GUARDANDO Y COMPROBANDO…'; }
-      status('✓ URL y token guardados en este dispositivo.\\nComprobando conexión con Chatterbox LATAM…');
+      status('✓ URL y token guardados en este dispositivo.\nComprobando conexión con Chatterbox LATAM…');
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
       try {
@@ -4931,12 +4931,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         if (data.status !== 'ready' || !data.voice_reference_prepared) throw new Error((data.detail || 'El motor no está listo o falta la referencia vocal.') + ' URL y token quedaron guardados.');
         connected = true;
         if (generate) generate.disabled = false;
-        status('✓ CONEXIÓN CORRECTA · CHATTERBOX LISTO\\n✓ URL guardada\\n✓ Token guardado\\nModelo: activo\\nReferencia SEC-KOFFI: preparada\\nGPU: ' + (data.gpu_available ? 'disponible' : 'no detectada') + '\\nFrecuencia: ' + data.sample_rate + ' Hz\\nSegmentación: R6.1 / 220 caracteres.');
+        status('✓ CONEXIÓN CORRECTA · CHATTERBOX LISTO\n✓ URL guardada\n✓ Token guardado\nModelo: activo\nReferencia SEC-KOFFI: preparada\nGPU: ' + (data.gpu_available ? 'disponible' : 'no detectada') + '\nFrecuencia: ' + data.sample_rate + ' Hz\nSegmentación: R6.1 / 220 caracteres.');
       } catch (error) {
         connected = false;
         if (generate) generate.disabled = true;
         const message = error.name === 'AbortError' ? 'La comprobación superó 15 segundos y se canceló.' : (error.message || String(error));
-        status('⚠️ DATOS GUARDADOS, PERO CONEXIÓN NO CONFIRMADA\\n' + message + '\\nLos dos campos se conservarán al recargar. Comprueba que KOFFI 05 y ngrok sigan activos.');
+        status('⚠️ DATOS GUARDADOS, PERO CONEXIÓN NO CONFIRMADA\n' + message + '\nLos dos campos se conservarán al recargar. Comprueba que KOFFI 05 y ngrok sigan activos.');
       } finally {
         clearTimeout(timeout);
         if (button) { button.disabled = false; button.textContent = '🔌 GUARDAR Y PROBAR CONEXIÓN'; }
@@ -5023,7 +5023,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         status('⚠️ No se pudo leer el almacenamiento local: ' + (error.message || String(error)));
       }
       // Migración segura: evita analizar con URL() un valor antiguo o malformado.
-      if (!savedUrl || /trycloudflare\\.com$/i.test(savedUrl)) {
+      if (!savedUrl || /trycloudflare\.com$/i.test(savedUrl)) {
         savedUrl = 'https://kitten-reunion-schilling.ngrok-free.dev';
         try { localStorage.setItem(URL_KEY, savedUrl); } catch (_) {}
       }
