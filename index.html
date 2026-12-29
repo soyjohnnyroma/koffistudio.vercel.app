@@ -3055,6 +3055,14 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             throw new Error('El recuperador de locución aún no está disponible.');
           }
           linkedVoice = await window.koffiResolveAudioForProject(projectId);
+          // La guía debe reconciliar la revisión igual que el renderizador, pero solo si el texto SHA-256 coincide exactamente.
+          const currentScriptText = String(document.getElementById('script-console')?.value || '').trim();
+          if (linkedVoice && currentScriptText && typeof window.koffiRecoverAudioRevisionForScript === 'function') {
+            const currentIds = window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive();
+            linkedVoice = await window.koffiRecoverAudioRevisionForScript(linkedVoice, currentScriptText, {
+              scriptRevision: String(currentIds?.sourceRevision ?? 'source-revision-unknown')
+            });
+          }
           if (linkedVoice) {
             voiceLinkNote = 'Locución recuperada y asociada a esta producción.';
             const audioUrl = URL.createObjectURL(linkedVoice.blob);
@@ -4920,6 +4928,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       console.info('KOFFI: locución integrada recuperada; el texto coincide exactamente con el guion actual.');
       return recovered;
     }
+    // Permite que la guía de montaje use exactamente la misma verificación segura que el renderizador.
+    window.koffiRecoverAudioRevisionForScript = recuperarRevisionAudioSiElTextoCoincide;
     window.koffiRenderVideoDesdePestaña5 = async function () {
       const output = el('koffi-render-result');
       const button = el('koffi-render-video');
