@@ -5095,12 +5095,30 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           const scene = selected[i].scene;
           const store = scene.selectedVisualSource === 'batch' ? 'batchImages' : 'sceneTests';
           const key = projectId + '::' + String(scene.sceneId || '');
-          const record = await new Promise((resolve,reject) => {
-            const tx=imageDb.transaction(store,'readonly');
-            const req=tx.objectStore(store).get(key);
-            req.onsuccess=()=>resolve(req.result||null);
-            req.onerror=()=>reject(req.error||new Error('No se pudo recuperar la imagen de la escena '+(i+1)));
-          });
+          let record = null;
+          let lastImageReadError = null;
+          // Una pestaña duplicada o un cambio de versión puede cerrar una conexión compartida.
+          // Reabrir el almacén y reintentar una vez evita abortar todo el render por esa carrera.
+          for (let imageAttempt = 0; imageAttempt < 2; imageAttempt++) {
+            try {
+              const currentImageDb = imageAttempt === 0 ? imageDb : await abrirKoffiImageDB();
+              record = await new Promise((resolve,reject) => {
+                let tx;
+                try { tx = currentImageDb.transaction(store,'readonly'); }
+                catch (error) { reject(error); return; }
+                const req=tx.objectStore(store).get(key);
+                req.onsuccess=()=>resolve(req.result||null);
+                req.onerror=()=>reject(req.error||new Error('No se pudo recuperar la imagen de la escena '+(i+1)));
+                tx.onabort=()=>reject(tx.error||new Error('Se cerró la conexión al recuperar la imagen de la escena '+(i+1)));
+              });
+              lastImageReadError = null;
+              break;
+            } catch (error) {
+              lastImageReadError = error;
+              koffiImageDbPromise = null;
+            }
+          }
+          if (lastImageReadError) throw new Error('No se pudo recuperar la imagen de la escena '+(i+1)+' tras reabrir IndexedDB: '+(lastImageReadError.message||String(lastImageReadError)));
           if (!record?.blob) throw new Error('Falta el archivo de imagen de la escena '+(Number(scene.order)||i+1)+'. No se sustituirá por otra imagen.');
           form.append('images', record.blob, 'escena-'+String(i+1).padStart(2,'0')+'.png');
         }
