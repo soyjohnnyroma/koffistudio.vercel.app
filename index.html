@@ -3132,7 +3132,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · duración no disponible.')
             + ' Huella SHA-256 verificada.'
             + (linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
-              ? (String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision)
+              ? (String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.sourceRevision)
                 ? ' Revisión del guion coincidente.' : ' ⚠️ El audio pertenece a otra revisión del guion.')
               : ' Revisión de guion no registrada; no se puede certificar su correspondencia.')
             + ' Los tiempos individuales por escena siguen siendo estimaciones.'
