@@ -4766,7 +4766,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const output = el('koffi-render-result');
       const button = el('koffi-render-video');
       const say = (message) => { if (output) output.textContent = message; };
-      const url = (localStorage.getItem(URL_KEY) || '').replace(/\\/+$/, '');
+      const url = (localStorage.getItem(URL_KEY) || '').replace(/\/+$/, '');
       const token = localStorage.getItem(TOKEN_KEY) || '';
       if (!url || !token) { say('Primero conecta Chatterbox en la pestaña 4 y guarda la conexión.'); return; }
       const projectId = projectInfo().projectId;
