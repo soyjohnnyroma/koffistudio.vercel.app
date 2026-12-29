@@ -320,22 +320,22 @@ async def _koffi_render_video_r2(
         shutil.rmtree(work, ignore_errors=True)
         raise HTTPException(status_code=500, detail="Falló el renderizado R2: " + str(error)[:1200])
 
-# Actualizar el endpoint en sitio si ya estaba registrado. No reinicia Uvicorn,
-# Chatterbox ni la GPU; evita que la ruta conserve la versión anterior.
-existing = False
-for route in app_chatterbox.routes:
+# Sustituir la ruta completa, no solo route.endpoint.
+# FastAPI conserva un objeto dependant interno; cambiar únicamente endpoint
+# puede dejar activa la función anterior aunque el panel anuncie R2.
+removed = []
+for route in list(app_chatterbox.routes):
     if (
         getattr(route, "path", None) == "/render-v2"
         and "POST" in (getattr(route, "methods", set()) or set())
     ):
-        route.endpoint = _koffi_render_video_r2
-        existing = True
-        break
-if not existing:
-    app_chatterbox.add_api_route(
-        "/render-v2", _koffi_render_video_r2, methods=["POST"],
-        name="koffi_render_video_r2"
-    )
+        app_chatterbox.routes.remove(route)
+        removed.append(route)
+app_chatterbox.add_api_route(
+    "/render-v2", _koffi_render_video_r2, methods=["POST"],
+    name="koffi_render_video_r2"
+)
+existing = bool(removed)
 
 print("KOFFI 05 | RENDERIZADOR FFmpeg R2")
 print("Ruta POST /render-v2:", "YA REGISTRADA" if existing else "REGISTRADA")
