@@ -5137,7 +5137,23 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
         if (!response.ok) {
           let message='El renderizador R2 devolvió HTTP '+response.status+'.';
-          try { const data=await response.json(); message=data.detail||data.error||message; } catch (_) {}
+          try {
+            const data=await response.json();
+            const detail = data.detail ?? data.error;
+            if (Array.isArray(detail)) {
+              message += ' Detalles: ' + detail.map(item => {
+                if (item && typeof item === 'object') {
+                  const loc = Array.isArray(item.loc) ? item.loc.join(' → ') : '';
+                  return (loc ? loc + ': ' : '') + (item.msg || item.message || JSON.stringify(item));
+                }
+                return String(item);
+              }).join(' | ');
+            } else if (detail && typeof detail === 'object') {
+              message += ' Detalles: ' + JSON.stringify(detail);
+            } else if (detail) {
+              message += ' ' + String(detail);
+            }
+          } catch (_) {}
           throw new Error(message);
         }
         const videoBlob = await response.blob();
