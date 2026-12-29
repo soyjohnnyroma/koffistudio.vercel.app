@@ -5029,11 +5029,29 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
       if (savedUrl && el('koffi-chatterbox-url')) el('koffi-chatterbox-url').value = savedUrl;
       if (savedToken && el('koffi-chatterbox-token')) el('koffi-chatterbox-token').value = savedToken;
-      const connectButton = el('koffi-chatterbox-connect');
-      if (connectButton) connectButton.addEventListener('click', window.koffiChatterboxConnect);
       if (savedUrl || savedToken) status('Datos recuperados del almacenamiento local. Pulsa GUARDAR Y PROBAR CONEXIÓN para verificar el motor.');
       restoreAudio();
     });
+  })();
+  </script>
+  <script>
+  // Respaldo independiente para el botón de conexión Chatterbox.
+  // Funciona aunque falle la inicialización del módulo principal.
+  (function () {
+    document.addEventListener('click', function (event) {
+      const button = event.target && event.target.closest
+        ? event.target.closest('#koffi-chatterbox-connect')
+        : null;
+      if (!button) return;
+      event.preventDefault();
+      const statusNode = document.getElementById('koffi-chatterbox-status');
+      if (typeof window.koffiChatterboxConnect !== 'function') {
+        if (statusNode) statusNode.textContent =
+          'ERROR DE INICIALIZACIÓN: el módulo de conexión Chatterbox no se cargó. El clic sí fue recibido.';
+        return;
+      }
+      window.koffiChatterboxConnect();
+    }, true);
   })();
   </script>
 
