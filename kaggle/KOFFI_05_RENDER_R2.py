@@ -24,27 +24,27 @@ if "app_chatterbox" not in globals():
 if "KOFFI_CHATTERBOX_TOKEN" not in globals() or not KOFFI_CHATTERBOX_TOKEN:
     raise RuntimeError("No está disponible el token privado de KOFFI. No se ha registrado el renderizador R2.")
 
-def _koffi_caption_chunks_r2(script: str, max_words: int = 5):
-    # Conserva pausas escritas y divide frases largas en unidades cortas equilibradas.
+def _koffi_caption_chunks_r2(
+    script: str, max_words: int = 4, max_chars: int = 30
+) -> list[str]:
+    # Fragmentos breves: cada subtítulo cabe en una sola línea.
     units = [
         unit.strip()
-        for unit in re.split(r"(?<=[.!?…])\s+|(?<=[,;:])\s+", script.strip())
+        for unit in re.split(r"(?<=[.!?…])\\s+|(?<=[,;:])\\s+", script.strip())
         if unit.strip()
     ]
     chunks = []
     for unit in units:
-        words = unit.split()
-        if not words:
-            continue
-        group_count = max(1, math.ceil(len(words) / max_words))
-        base, extra = divmod(len(words), group_count)
-        cursor = 0
-        for index in range(group_count):
-            size = base + (1 if index < extra else 0)
-            chunk = " ".join(words[cursor:cursor + size]).strip().lower()
-            cursor += size
-            if chunk:
-                chunks.append(chunk)
+        current = []
+        for word in unit.split():
+            candidate = " ".join(current + [word])
+            if current and (len(current) >= max_words or len(candidate) > max_chars):
+                chunks.append(" ".join(current).strip().lower())
+                current = [word]
+            else:
+                current.append(word)
+        if current:
+            chunks.append(" ".join(current).strip().lower())
     return chunks
 
 def _koffi_srt_stamp_r2(seconds: float):
@@ -184,7 +184,7 @@ async def _koffi_render_video_r2(
         if join.returncode != 0:
             raise RuntimeError("No se pudieron unir las escenas: " + join.stderr[-700:])
 
-        chunks = _koffi_caption_chunks_r2(script, max_words=5)
+        chunks = _koffi_caption_chunks_r2(script, max_words=4, max_chars=30)
         if not chunks:
             raise HTTPException(status_code=400, detail="No se pudieron preparar subtítulos a partir del guion.")
         caption_weights = []
@@ -203,7 +203,7 @@ async def _koffi_render_video_r2(
             srt_lines.extend([
                 str(index),
                 f"{_koffi_srt_stamp_r2(start_time)} --> {_koffi_srt_stamp_r2(end_time)}",
-                textwrap.fill(chunk, 28),
+                "{\\an5\\pos(540,960)}" + chunk,
                 ""
             ])
             cursor = end_time
@@ -225,7 +225,7 @@ async def _koffi_render_video_r2(
             "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         ):
             if Path(font_path).is_file():
-                font = ImageFont.truetype(font_path, 22)
+                font = ImageFont.truetype(font_path, 25)
                 break
         if font is None:
             font = ImageFont.load_default()
@@ -271,7 +271,7 @@ async def _koffi_render_video_r2(
             raise HTTPException(status_code=503, detail="FFmpeg no incluye el filtro subtitles/libass; se detiene para no entregar un MP4 sin subtítulos.")
 
         force_style = (
-            "FontName=DejaVu Sans,FontSize=22,"
+            "FontName=DejaVu Sans,FontSize=12,"
             "PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,"
             "BorderStyle=1,Outline=1,Shadow=0,Alignment=5,MarginV=0"
         )
@@ -307,7 +307,7 @@ async def _koffi_render_video_r2(
                 "X-Koffi-Render-Version": "R2",
                 "X-Koffi-Render-Scenes": str(len(images)),
                 "X-Koffi-Render-Duration": f"{total_duration:.2f}",
-                "X-Koffi-Subtitles": "semantic-estimated",
+                "X-Koffi-Subtitles": "single-line-centered-estimated",
                 "X-Koffi-Brand": "ser-estoico-canal",
                 "X-Koffi-Script-Revision": scriptRevision,
             },
@@ -339,8 +339,8 @@ if not existing:
 
 print("KOFFI 05 | RENDERIZADOR FFmpeg R2")
 print("Ruta POST /render-v2:", "YA REGISTRADA" if existing else "REGISTRADA")
-print("Subtítulos: unidades cortas por puntuación/pausas, máximo 5 palabras")
-print("Estilo: minúsculas, blanco, centrado, contorno negro sutil, sin sombra/caja")
+print("Subtítulos: una sola línea, máximo 4 palabras y 30 caracteres")
+print("Estilo: minúsculas, blanco, tamaño reducido, centro exacto, contorno sutil, sin sombra/caja")
 print("Marca: ser estoico canal · arriba a la derecha")
 print("Movimiento: alejamiento lento + deriva mínima por escena")
 print("Textura: grano fino + polvo blanco disperso y animado")
