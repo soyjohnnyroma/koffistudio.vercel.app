@@ -336,9 +336,23 @@ app_chatterbox.add_api_route(
     name="koffi_render_video_r2"
 )
 existing = bool(removed)
+active_route = next(
+    (
+        route for route in app_chatterbox.routes
+        if getattr(route, "path", None) == "/render-v2"
+        and "POST" in (getattr(route, "methods", set()) or set())
+    ),
+    None
+)
+if (
+    active_route is None
+    or getattr(active_route, "endpoint", None) is not _koffi_render_video_r2
+    or getattr(getattr(active_route, "dependant", None), "call", None) is not _koffi_render_video_r2
+):
+    raise RuntimeError("La ruta /render-v2 no quedó vinculada al renderizador R2 actualizado.")
 
 print("KOFFI 05 | RENDERIZADOR FFmpeg R2")
-print("Ruta POST /render-v2:", "YA REGISTRADA" if existing else "REGISTRADA")
+print("Ruta POST /render-v2: ACTUALIZADA Y VERIFICADA")
 print("Subtítulos: una sola línea, máximo 4 palabras y 30 caracteres")
 print("Estilo: minúsculas, blanco, tamaño reducido, centro exacto, contorno sutil, sin sombra/caja")
 print("Marca: ser estoico canal · arriba a la derecha")
