@@ -12,6 +12,7 @@ import tempfile
 import hashlib
 import secrets
 import textwrap
+import unicodedata
 from pathlib import Path
 from typing import List, Optional
 
@@ -83,7 +84,10 @@ async def _koffi_render_video_r2(
         raise HTTPException(status_code=400, detail="La marca debe ser exactamente «ser estoico canal».")
     if audioSource != "chatterbox-generation":
         raise HTTPException(status_code=409, detail="El audio no fue generado desde KOFFI Studio.")
-    expected_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    # Misma canonicalización que sha256Text() en index.html: LF + Unicode NFC.
+    canonical_script = script.replace("\r\n", "\n").replace("\r", "\n")
+    canonical_script = unicodedata.normalize("NFC", canonical_script)
+    expected_hash = hashlib.sha256(canonical_script.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", scriptTextSha256 or ""):
         raise HTTPException(status_code=400, detail="La huella del guion no tiene un formato válido.")
     if not secrets.compare_digest(expected_hash, scriptTextSha256):
