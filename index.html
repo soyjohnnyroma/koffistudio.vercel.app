@@ -3146,7 +3146,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const userConfirmation = linkedVoice?.scriptMatchConfirmation;
         const userConfirmationMatches = userConfirmation?.status === 'user-confirmed-not-technically-verified' &&
           userConfirmation.projectId === projectId &&
-          userConfirmation.scriptTextSha256 === await sha256Text(String(document.getElementById('script-console')?.value || '').trim()) &&
+          userConfirmation.scriptTextSha256 === await window.koffiSha256Text(String(document.getElementById('script-console')?.value || '').trim()) &&
           String(userConfirmation.requestId || '') === String(linkedVoice?.requestId || linkedVoice?.id || '') &&
           userConfirmation.audioSha256 === linkedVoice?.sha256;
         audioNote.textContent = linkedVoice
@@ -5032,6 +5032,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     };
 
     // Permite que la guía de montaje use exactamente la misma verificación segura que el renderizador.
+    window.koffiSha256Text = sha256Text;
     window.koffiRecoverAudioRevisionForScript = recuperarRevisionAudioSiElTextoCoincide;
     window.koffiRenderVideoDesdePestaña5 = async function () {
       const output = el('koffi-render-result');
