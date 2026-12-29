@@ -147,11 +147,13 @@ async def _koffi_render_video_r2(
 
         for index, (image_path, duration) in enumerate(zip(image_paths, scene_durations)):
             segment = work / f"segment_{index:02d}.mp4"
+            # Movimiento Ken Burns discreto: alejamiento lento con deriva mínima.
             vf = (
                 "scale=1080:1920:force_original_aspect_ratio=increase,"
                 "crop=1080:1920,"
-                "zoompan=z='min(zoom+0.00045,1.07)':"
-                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                "zoompan=z='max(1.0,1.06-on*0.00022)':"
+                "x='iw/2-(iw/zoom/2)+sin(on/180)*4':"
+                "y='ih/2-(ih/zoom/2)+cos(on/220)*4':"
                 f"d=1:s=1080x1920:fps=30,trim=duration={duration:.4f},"
                 "setpts=PTS-STARTPTS,format=yuv420p"
             )
@@ -239,6 +241,28 @@ async def _koffi_render_video_r2(
         )
         brand.save(brand_path, "PNG")
 
+        # Textura analógica muy ligera: polvo blanco disperso y transparente.
+        dust_path = work / "dust_overlay.png"
+        dust = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        dust_draw = ImageDraw.Draw(dust)
+        for _ in range(115):
+            px = secrets.randbelow(1080)
+            py = secrets.randbelow(1920)
+            radius = 1 if secrets.randbelow(5) else 2
+            alpha = 18 + secrets.randbelow(38)
+            dust_draw.ellipse(
+                (px, py, px + radius, py + radius),
+                fill=(255, 255, 255, alpha)
+            )
+        for _ in range(3):
+            px = secrets.randbelow(1080)
+            py = secrets.randbelow(1920)
+            dust_draw.line(
+                (px, py, px + 1, min(1919, py + 18 + secrets.randbelow(24))),
+                fill=(255, 255, 255, 16), width=1
+            )
+        dust.save(dust_path, "PNG")
+
         filters = subprocess.run(
             [ffmpeg, "-hide_banner", "-filters"],
             capture_output=True, text=True, timeout=20
@@ -253,14 +277,16 @@ async def _koffi_render_video_r2(
         )
         subtitle_filter = f"subtitles='{srt_path}':force_style='{force_style}'"
         filter_complex = (
-            f"[0:v]{subtitle_filter}[captioned];"
-            "[captioned][2:v]overlay=0:0:format=auto:eof_action=repeat[v]"
+            f"[0:v]noise=alls=2:allf=t+u,{subtitle_filter}[captioned];"
+            "[captioned][3:v]overlay=x=0:y='mod(t*2,40)-20':eval=frame:format=auto:eof_action=repeat[dusted];"
+            "[dusted][2:v]overlay=0:0:format=auto:eof_action=repeat[v]"
         )
         output_path = work / "KOFFI_VIDEO_9x16_R2.mp4"
         final = subprocess.run(
             [
                 ffmpeg, "-y", "-i", str(silent_video), "-i", str(audio_path),
                 "-loop", "1", "-framerate", "30", "-i", str(brand_path),
+                "-loop", "1", "-framerate", "30", "-i", str(dust_path),
                 "-filter_complex", filter_complex,
                 "-map", "[v]", "-map", "1:a:0",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
@@ -294,12 +320,17 @@ async def _koffi_render_video_r2(
         shutil.rmtree(work, ignore_errors=True)
         raise HTTPException(status_code=500, detail="Falló el renderizado R2: " + str(error)[:1200])
 
-# Registrar la ruta una sola vez. No reinicia Uvicorn, Chatterbox ni la GPU.
-existing = any(
-    getattr(route, "path", None) == "/render-v2"
-    and "POST" in (getattr(route, "methods", set()) or set())
-    for route in app_chatterbox.routes
-)
+# Actualizar el endpoint en sitio si ya estaba registrado. No reinicia Uvicorn,
+# Chatterbox ni la GPU; evita que la ruta conserve la versión anterior.
+existing = False
+for route in app_chatterbox.routes:
+    if (
+        getattr(route, "path", None) == "/render-v2"
+        and "POST" in (getattr(route, "methods", set()) or set())
+    ):
+        route.endpoint = _koffi_render_video_r2
+        existing = True
+        break
 if not existing:
     app_chatterbox.add_api_route(
         "/render-v2", _koffi_render_video_r2, methods=["POST"],
@@ -311,6 +342,8 @@ print("Ruta POST /render-v2:", "YA REGISTRADA" if existing else "REGISTRADA")
 print("Subtítulos: unidades cortas por puntuación/pausas, máximo 5 palabras")
 print("Estilo: minúsculas, blanco, centrado, contorno negro sutil, sin sombra/caja")
 print("Marca: ser estoico canal · arriba a la derecha")
+print("Movimiento: alejamiento lento + deriva mínima por escena")
+print("Textura: grano fino + polvo blanco disperso y animado")
 print("Duración de escenas: ponderada por fragmentos")
 print("Validación: revisión del guion + huella SHA-256 del texto")
 print("Modelo Chatterbox: no recargado")
