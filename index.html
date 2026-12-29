@@ -294,7 +294,9 @@
             <div id="montage-plan-output" style="margin-top:10px;" aria-live="polite"><p style="font-size:11px;color:#71717a;">El plan aparecerá aquí cuando lo generes.</p></div>
             <div style="border-top:1px solid #27272a;margin-top:12px;padding-top:12px;">
               <strong style="font-size:12px;color:#fff;">🎧 Identidad de la locución</strong>
-              <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">KOFFI verifica la huella SHA-256 del audio, independientemente del nombre del archivo. Si necesitas usar otro WAV, puedes adjuntarlo manualmente a esta producción.</p>
+              <p style="font-size:11px;color:#a1a1aa;margin-top:5px;">KOFFI verifica la huella SHA-256 del audio, independientemente del nombre del archivo. Si la correspondencia con el guion no puede demostrarse mediante los metadatos originales, puedes confirmarla expresamente; esa confirmación no se presentará como verificación técnica.</p>
+              <button type="button" class="btn-secondary" id="koffi-confirm-audio-script" style="margin-top:9px;" onclick="window.koffiConfirmAudioScriptMatch()">CONFIRMAR QUE ESTA LOCUCIÓN CORRESPONDE AL GUION ACTUAL</button>
+              <div id="koffi-audio-confirmation-status" style="font-size:10px;color:#a1a1aa;margin-top:7px;" aria-live="polite">Pendiente de confirmación expresa.</div>
               <label class="input-label" for="koffi-manual-audio-file" style="display:block;margin-top:9px;">Seleccionar archivo de audio WAV</label>
               <input id="koffi-manual-audio-file" type="file" accept=".wav,audio/wav,audio/x-wav,audio/*" style="width:100%;margin-top:6px;color:#d4d4d8;font-size:11px;">
               <button type="button" class="btn-secondary" id="koffi-manual-audio-attach" style="margin-top:8px;" onclick="window.koffiAttachAudioManual()">ADJUNTAR LOCUCIÓN A ESTA PRODUCCIÓN</button>
@@ -3099,6 +3101,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             revisionMatch: linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
               ? String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.sourceRevision)
               : null,
+            correspondenceStatus: linkedVoice.scriptMatchConfirmation?.status === 'user-confirmed-not-technically-verified'
+              ? 'user-confirmed-not-technically-verified'
+              : (linkedVoice.revisionRecoveryDiagnostic?.startsWith('Coincidencia exacta del texto') ? 'technically-verified' : 'unverified'),
+            userConfirmationAt: linkedVoice.scriptMatchConfirmation?.confirmedAt || null,
             sha256: linkedVoice.sha256 || null,
             identityStatus: linkedVoice.identityStatus || 'unverified',
             createdAt: linkedVoice.createdAt || null,
@@ -3137,13 +3143,21 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const audioNote = document.createElement('p');
         audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
         const voiceRevisionVerified = linkedVoice?.revisionRecoveryDiagnostic?.startsWith('Coincidencia exacta del texto') === true;
+        const userConfirmation = linkedVoice?.scriptMatchConfirmation;
+        const userConfirmationMatches = userConfirmation?.status === 'user-confirmed-not-technically-verified' &&
+          userConfirmation.projectId === projectId &&
+          userConfirmation.scriptTextSha256 === await sha256Text(String(document.getElementById('script-console')?.value || '').trim()) &&
+          String(userConfirmation.requestId || '') === String(linkedVoice?.requestId || linkedVoice?.id || '') &&
+          userConfirmation.audioSha256 === linkedVoice?.sha256;
         audioNote.textContent = linkedVoice
           ? '✓ Locución vinculada: ' + (linkedVoice.displayName || linkedVoice.filename || 'audio WAV recuperado')
             + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · duración no disponible.')
             + ' Huella SHA-256 del archivo verificada.'
             + (voiceRevisionVerified
-              ? ' ✓ Correspondencia exacta con el guion actual: verificada.'
-              : ' ⚠️ No se pudo verificar la correspondencia con el guion actual. Esto no demuestra que el audio pertenezca a otra revisión.')
+              ? ' ✓ Correspondencia exacta con el guion actual: verificada técnicamente.'
+              : (userConfirmationMatches
+                ? ' ✓ Correspondencia confirmada por el usuario; verificación técnica no disponible.'
+                : ' ⚠️ No se pudo verificar la correspondencia con el guion actual. Esto no demuestra que el audio pertenezca a otra revisión.'))
             + (linkedVoice.revisionRecoveryDiagnostic ? ' Diagnóstico: ' + linkedVoice.revisionRecoveryDiagnostic : '')
             + ' Los tiempos individuales por escena siguen siendo estimaciones.'
           : '⚠️ Locución no vinculada: ' + voiceLinkNote + ' Los tiempos son estimaciones por texto.';
@@ -4962,6 +4976,61 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       console.info('KOFFI: locución integrada recuperada mediante coincidencia exacta del texto del guion.');
       return recovered;
     }
+    // Confirmación explícita del usuario: queda ligada al proyecto, al texto actual y al WAV exacto.
+    window.koffiConfirmAudioScriptMatch = async function () {
+      const button = el('koffi-confirm-audio-script');
+      const note = el('koffi-audio-confirmation-status');
+      const say = message => { if (note) note.textContent = message; };
+      const ids = projectInfo();
+      const script = String(el('script-console')?.value || '').trim();
+      if (!script) { say('No se encontró el guion actual. No se guardó ninguna confirmación.'); return; }
+      if (!window.confirm('Confirmas que la locución Chatterbox actualmente guardada fue generada después de dejar definitivo este guion y que corresponde a este texto?\\n\\nLa aplicación registrará tu confirmación, pero indicará claramente que no existe verificación técnica de esa correspondencia.')) return;
+      if (button) { button.disabled = true; button.textContent = '⏳ GUARDANDO CONFIRMACIÓN…'; }
+      try {
+        let row = await latestAudio();
+        if (!row?.blob) throw new Error('No se encontró la locución guardada de esta producción.');
+        if (row.source !== 'chatterbox-generation') throw new Error('El audio no está identificado como generación integrada de Chatterbox.');
+        const scriptTextSha256 = await sha256Text(script);
+        const audioSha256 = row.sha256 || await sha256Blob(row.blob);
+        const confirmedAt = new Date().toISOString();
+        const confirmation = {
+          schemaVersion: 'koffi-user-audio-script-confirmation-v1',
+          status: 'user-confirmed-not-technically-verified',
+          projectId: ids.projectId,
+          scriptRevision: String(ids.scriptRevision),
+          scriptTextSha256,
+          requestId: String(row.requestId || row.id || ''),
+          audioSha256,
+          confirmedAt,
+          confirmationText: 'El usuario confirma que esta locución fue generada después de dejar definitivo el guion actual y corresponde a ese texto.'
+        };
+        row = { ...row, scriptMatchConfirmation: confirmation };
+        await writeAudioRecord(row);
+        say('✓ Confirmación guardada para este guion y este WAV. Correspondencia confirmada por ti; verificación técnica no disponible.');
+        if (typeof coreActualizarEtapa === 'function') {
+          coreActualizarEtapa('voice', 'needs_review', {
+            source: row.source,
+            filename: row.filename,
+            requestId: confirmation.requestId,
+            sha256: audioSha256,
+            identityVerified: true,
+            integratedGeneration: true,
+            sourceRevisionVerified: false,
+            scriptTextHashVerified: false,
+            userConfirmedScriptMatch: true,
+            userConfirmationAt: confirmedAt
+          });
+        }
+        if (typeof window.koffiEjecutarPlanMontajeDesdeBoton === 'function') {
+          await window.koffiEjecutarPlanMontajeDesdeBoton();
+        }
+      } catch (error) {
+        say('No se pudo guardar la confirmación: ' + (error.message || String(error)));
+      } finally {
+        if (button) { button.disabled = false; button.textContent = 'CONFIRMAR QUE ESTA LOCUCIÓN CORRESPONDE AL GUION ACTUAL'; }
+      }
+    };
+
     // Permite que la guía de montaje use exactamente la misma verificación segura que el renderizador.
     window.koffiRecoverAudioRevisionForScript = recuperarRevisionAudioSiElTextoCoincide;
     window.koffiRenderVideoDesdePestaña5 = async function () {
@@ -4991,8 +5060,17 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           audioRow.scriptRevisionKind === 'source-revision-v1' &&
           String(audioRow.scriptRevision) === String(ids.scriptRevision) &&
           audioRow.scriptTextSha256 === currentScriptHash;
-        if (!audioVerified) {
-          throw new Error('La locución está disponible, pero no tiene trazabilidad completa con el guion actual. Genera una vez la locución desde la pestaña 4; no se utilizará un WAV externo o de revisión desconocida.');
+        const confirmation = audioRow.scriptMatchConfirmation || null;
+        const audioUserConfirmed = !audioVerified &&
+          audioRow.source === 'chatterbox-generation' &&
+          confirmation?.status === 'user-confirmed-not-technically-verified' &&
+          confirmation.projectId === projectId &&
+          String(confirmation.scriptRevision) === String(ids.scriptRevision) &&
+          confirmation.scriptTextSha256 === currentScriptHash &&
+          String(confirmation.requestId || '') === String(audioRow.requestId || audioRow.id || '') &&
+          confirmation.audioSha256 === audioRow.sha256;
+        if (!audioVerified && !audioUserConfirmed) {
+          throw new Error('La locución está disponible, pero falta una confirmación expresa válida para este guion y este WAV. Usa el botón de confirmación en Identidad de la locución. No se modificará ni regenerará el audio.');
         }
         const imageDb = await abrirKoffiImageDB();
         const form = new FormData();
@@ -5001,10 +5079,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         form.append('projectId', projectId);
         form.append('aspectRatio', '9:16');
         form.append('scriptRevision', ids.scriptRevision);
-        form.append('audioScriptRevision', String(audioRow.scriptRevision));
+        form.append('audioScriptRevision', audioVerified ? String(audioRow.scriptRevision) : '');
         form.append('scriptTextSha256', currentScriptHash);
-        form.append('audioScriptTextSha256', String(audioRow.scriptTextSha256));
+        form.append('audioScriptTextSha256', audioVerified ? String(audioRow.scriptTextSha256) : '');
         form.append('audioSource', String(audioRow.source));
+        form.append('audioCorrespondenceStatus', audioVerified ? 'technically-verified' : 'user-confirmed-not-technically-verified');
+        if (audioUserConfirmed) form.append('audioUserConfirmationAt', confirmation.confirmedAt);
         const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\s+/).filter(Boolean).length));
         form.append('sceneWeights', JSON.stringify(sceneWeights));
         form.append('brandText', 'ser estoico canal');
@@ -5022,7 +5102,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           form.append('images', record.blob, 'escena-'+String(i+1).padStart(2,'0')+'.png');
         }
         imageDb.close();
-        say('Trazabilidad del guion y la locución verificada. Enviando '+selected.length+' imágenes al renderizador R2… Mantén Kaggle activo.');
+        say(audioVerified
+          ? 'Correspondencia técnica del guion y la locución verificada. Enviando '+selected.length+' imágenes al renderizador… Mantén Kaggle activo.'
+          : 'Confirmación del usuario registrada; correspondencia técnica no disponible. Enviando '+selected.length+' imágenes y el WAV original al renderizador… Mantén Kaggle activo.');
         if (button) button.textContent = '🎞️ RENDERIZANDO VIDEO…';
         const response = await fetch(url + '/render-v2', {
           method:'POST',
@@ -5183,13 +5265,24 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const revisionNote = revisionIsTraceable
           ? 'Revisión de guion: r' + row.scriptRevision
           : 'Revisión de guion: no verificable con el esquema anterior.';
+        const confirmation = row.scriptMatchConfirmation || null;
+        const confirmationMatches = confirmation?.status === 'user-confirmed-not-technically-verified' &&
+          confirmation.projectId === ids.projectId &&
+          confirmation.scriptTextSha256 === currentScriptHash &&
+          String(confirmation.scriptRevision) === String(ids.scriptRevision) &&
+          String(confirmation.requestId || '') === String(row.requestId || row.id || '') &&
+          confirmation.audioSha256 === row.sha256;
         showAudio(row.blob, row.filename,
           'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
           + '\nOrigen: ' + sourceLabel
           + '\nHuella SHA-256 del archivo: verificada'
           + '\n' + revisionNote
-          + '\nCorrespondencia exacta con el guion actual: ' + (voiceVerified ? 'verificada' : 'no verificada')
+          + '\nCorrespondencia con el guion actual: ' + (voiceVerified ? 'verificada técnicamente' : (confirmationMatches ? 'confirmada por el usuario; verificación técnica no disponible' : 'no verificada'))
           + (row.revisionRecoveryDiagnostic ? '\nDiagnóstico: ' + row.revisionRecoveryDiagnostic : ''));
+        const confirmationStatus = el('koffi-audio-confirmation-status');
+        if (confirmationStatus) confirmationStatus.textContent = confirmationMatches
+          ? '✓ Confirmación guardada para este guion y este WAV. Verificación técnica no disponible.'
+          : 'Pendiente de confirmación expresa.';
         if (typeof coreActualizarEtapa === 'function') {
           coreActualizarEtapa('voice', voiceVerified ? 'completed' : 'needs_review', {
             source: row.source || 'persisted-audio',
@@ -5201,6 +5294,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             scriptTextHashVerified: textIsIdentical,
             integratedGeneration: sourceIsIntegrated,
             revisionMatch: voiceVerified,
+            userConfirmedScriptMatch: confirmationMatches,
+            userConfirmationAt: confirmationMatches ? confirmation.confirmedAt : null,
             restoredAt: new Date().toISOString()
           });
         }
