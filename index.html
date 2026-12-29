@@ -305,7 +305,7 @@
         <div class="card-item" style="border-color:#3f3f46;">
           <strong style="color:#10b981; font-size:12px;">🎬 Renderizador automático FFmpeg</strong>
           <p style="font-size:11px;color:#a1a1aa;margin-top:6px;">KOFFI combina las imágenes elegidas y la última locución guardada del proyecto, adapta el encuadre al formato vertical 9:16, aplica movimiento suave y exporta un MP4. No requiere CapCut.</p>
-          <p style="font-size:11px;color:#d4d4d8;margin-top:6px;">Los subtítulos se preparan automáticamente a partir del guion con tiempos estimados distribuidos sobre la duración real del audio. Revisa su sincronía antes de publicar.</p>
+          <p style="font-size:11px;color:#d4d4d8;margin-top:6px;">Subtítulos en minúsculas, blancos, centrados y divididos en fragmentos breves; solo contorno negro sutil, sin cajas ni sombras. La marca «ser estoico canal» aparece discreta arriba a la derecha. Los tiempos se estiman a partir del guion y la duración real del audio.</p>
           <button type="button" class="btn-main" id="koffi-render-video" style="margin-top:10px;" onclick="window.koffiRenderVideoDesdePestaña5()">🎬 CREAR VIDEO MP4 AUTOMÁTICAMENTE</button>
           <div id="koffi-render-result" class="console-out" style="height:auto;min-height:54px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Listo para renderizar cuando haya imágenes seleccionadas y una locución guardada.</div>
         </div>
@@ -4914,6 +4914,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         form.append('script', script);
         form.append('projectId', projectId);
         form.append('aspectRatio', '9:16');
+        const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\\s+/).filter(Boolean).length));
+        form.append('sceneWeights', JSON.stringify(sceneWeights));
+        form.append('brandText', 'ser estoico canal');
         for (let i=0;i<selected.length;i++) {
           const scene = selected[i].scene;
           const store = scene.selectedVisualSource === 'batch' ? 'batchImages' : 'sceneTests';
@@ -4952,7 +4955,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         note.style.cssText='font-size:11px;color:#10b981;';
         wrap.append(player,note,link);
         if (output) output.replaceChildren(wrap);
+        let videoPersisted = false;
+        let videoSha256 = null;
         try {
+          videoSha256 = await sha256Blob(videoBlob);
           const db=await new Promise((resolve,reject)=>{
             const req=indexedDB.open('koffi_studio_render_v1',1);
             req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('videos'))req.result.createObjectStore('videos',{keyPath:'id'});};
@@ -4960,17 +4966,69 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           });
           await new Promise((resolve,reject)=>{
             const tx=db.transaction('videos','readwrite');
-            tx.objectStore('videos').put({id:projectId,projectId,blob:videoBlob,createdAt:new Date().toISOString(),filename:link.download});
+            tx.objectStore('videos').put({id:projectId,projectId,blob:videoBlob,createdAt:new Date().toISOString(),filename:link.download,sha256:videoSha256,hashAlgorithm:'SHA-256',identityVerifiedAt:new Date().toISOString(),scriptRevision:projectInfo().scriptRevision,captionProfile:'ser-estoico-lowercase-center-v1'});
             tx.oncomplete=resolve; tx.onerror=()=>reject(tx.error);
           });
           db.close();
+          videoPersisted = true;
         } catch (storageError) { console.warn('KOFFI: video listo pero no persistido localmente:',storageError); }
+        if (typeof coreActualizarEtapa === 'function') {
+          coreActualizarEtapa('editing', 'completed', { renderReceived: true, projectId, scriptRevision: projectInfo().scriptRevision, scenes: selected.length, durationSeconds: audioRow.blob ? 'measured-from-audio' : null, videoSha256, persisted: videoPersisted, completedAt: new Date().toISOString() });
+          coreActualizarEtapa('delivery', 'needs_review', { renderReceived: true, persisted: videoPersisted, filename: link.download, videoSha256, captionProfile: 'ser-estoico-lowercase-center-v1', completedAt: new Date().toISOString() });
+        }
       } catch (error) {
         say('No se pudo completar el renderizado: '+(error.message||String(error)));
       } finally {
         if (button) { button.disabled=false; button.textContent='🎬 CREAR VIDEO MP4 AUTOMÁTICAMENTE'; }
       }
     };
+
+    let activeVideoUrl = null;
+    async function restoreRenderedVideo() {
+      const output = el('koffi-render-result');
+      if (!output || !('indexedDB' in window)) return;
+      const ids = projectInfo();
+      let db;
+      try {
+        db = await new Promise((resolve,reject) => {
+          const req = indexedDB.open('koffi_studio_render_v1',1);
+          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('videos')) req.result.createObjectStore('videos',{keyPath:'id'}); };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error('No se pudo abrir el archivo de vídeos.'));
+        });
+        const row = await new Promise((resolve,reject) => {
+          const tx = db.transaction('videos','readonly');
+          const req = tx.objectStore('videos').get(ids.projectId);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error || new Error('No se pudo recuperar el MP4.'));
+        });
+        if (!row?.blob) return;
+        if (row.sha256) {
+          const actual = await sha256Blob(row.blob);
+          if (actual !== row.sha256) throw new Error('La huella del MP4 no coincide; no se reproducirá el archivo alterado.');
+        }
+        if (activeVideoUrl) URL.revokeObjectURL(activeVideoUrl);
+        activeVideoUrl = URL.createObjectURL(row.blob);
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:grid;gap:9px;margin-top:10px;';
+        const player = document.createElement('video');
+        player.controls = true; player.playsInline = true; player.src = activeVideoUrl;
+        player.style.cssText = 'width:min(100%,360px);max-height:65vh;object-fit:contain;background:#000;border-radius:10px;';
+        const note = document.createElement('p');
+        note.textContent = '✓ MP4 recuperado de este dispositivo · identidad ' + (row.sha256 ? 'SHA-256 verificada' : 'sin huella histórica');
+        note.style.cssText = 'font-size:11px;color:#10b981;';
+        const link = document.createElement('a');
+        link.href = activeVideoUrl; link.download = row.filename || 'KOFFI_VIDEO_9x16.mp4';
+        link.textContent = '⬇ DESCARGAR VIDEO MP4';
+        link.style.cssText = 'color:#10b981;font-weight:700;font-size:12px;';
+        wrap.append(player,note,link);
+        output.replaceChildren(wrap);
+        if (typeof coreActualizarEtapa === 'function') coreActualizarEtapa('delivery', 'needs_review', { restored: true, filename: row.filename, sha256: row.sha256 || null, identityVerified: Boolean(row.sha256), restoredAt: new Date().toISOString() });
+      } catch (error) {
+        console.warn('KOFFI: no se pudo recuperar el MP4 guardado.', error);
+        output.textContent = '⚠️ El MP4 guardado requiere revisión: ' + (error.message || String(error));
+      } finally { if (db) db.close(); }
+    }
 
     function showAudio(blob, filename, details) {
       const container = el('koffi-chatterbox-result');
@@ -5005,6 +5063,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             : 'Revisión del guion: no registrada (audio heredado o externo).';
           showAudio(row.blob, row.filename, 'Audio recuperado del almacenamiento local · ' + new Date(row.createdAt).toLocaleString()
             + '\nHuella SHA-256 verificada: ' + row.sha256 + '\n' + revisionNote);
+          const ids = projectInfo();
+          const revisionMatch = row.scriptRevision && row.scriptRevision !== 'revision-unknown' && String(row.scriptRevision) === String(ids.scriptRevision);
+          if (typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', revisionMatch ? 'completed' : 'needs_review', { source: row.source || 'persisted-audio', filename: row.filename, requestId: row.requestId || row.id, sha256: row.sha256, identityVerified: true, revisionMatch, restoredAt: new Date().toISOString() });
         }
       } catch (error) {
         status('⚠️ No se pudo verificar la identidad del audio: ' + (error.message || String(error)));
@@ -5028,7 +5089,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         const requestId = window.crypto?.randomUUID ? window.crypto.randomUUID() : ('koffi-manual-' + Date.now());
         await saveAudio(file, {
           id: requestId, projectId: ids.projectId, requestId, scriptRevision: ids.scriptRevision,
-          filename: file.name, displayName: ids.projectTitle + ' · locución adjuntada',
+          filename: file.name, displayName: file.name,
           source: 'manual-attachment', createdAt: new Date().toISOString(), mimeType: file.type || 'audio/wav'
         });
         const row = await latestAudioForProject(ids.projectId);
@@ -5037,6 +5098,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           + '\nRevisión del guion asociada: ' + ids.scriptRevision
           + '\nHuella SHA-256 verificada: ' + row.sha256);
         say('✓ Locución adjuntada y verificada. KOFFI la ha asociado a esta producción y a la revisión actual del guion.');
+        if (typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', 'completed', { source: 'manual-attachment', filename: file.name, requestId, sha256: row.sha256, scriptRevision: ids.scriptRevision, identityVerified: true, completedAt: new Date().toISOString() });
         if (typeof window.koffiEjecutarPlanMontajeDesdeBoton === 'function') await window.koffiEjecutarPlanMontajeDesdeBoton();
       } catch (error) {
         say('No se pudo adjuntar la locución: ' + (error.message || String(error)));
@@ -5176,6 +5238,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         }
         showAudio(blob, filename, 'Solicitud: ' + requestId + '\n' + (saved ? 'Guardado local: confirmado.' : 'Guardado local: no disponible; descarga el WAV para conservarlo.'));
         status('✓ GENERACIÓN COMPLETADA CON CHATTERBOX LATAM.\nAudio: ' + (saved ? 'guardado en este dispositivo' : 'listo para descargar') + '.');
+        if (saved && typeof coreActualizarEtapa === 'function') coreActualizarEtapa('voice', 'completed', { source: 'chatterbox-generation', filename, requestId, scriptRevision: ids.scriptRevision, completedAt: new Date().toISOString() });
       } catch (error) {
         status('La generación no se completó: ' + (error.message || String(error)));
       } finally {
@@ -5200,6 +5263,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       if (savedToken && el('koffi-chatterbox-token')) el('koffi-chatterbox-token').value = savedToken;
       if (savedUrl || savedToken) status('Datos recuperados del almacenamiento local. Pulsa GUARDAR Y PROBAR CONEXIÓN para verificar el motor.');
       restoreAudio();
+      restoreRenderedVideo();
     });
   })();
   </script>
