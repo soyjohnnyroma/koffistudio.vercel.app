@@ -5085,6 +5085,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         form.append('audioScriptTextSha256', audioVerified ? String(audioRow.scriptTextSha256) : '');
         form.append('audioSource', String(audioRow.source));
         form.append('audioCorrespondenceStatus', audioVerified ? 'technically-verified' : 'user-confirmed-not-technically-verified');
+        form.append('audioSha256', String(audioRow.sha256 || ''));
+        form.append('audioConfirmationAudioSha256', audioUserConfirmed ? String(confirmation.audioSha256 || '') : String(audioRow.sha256 || ''));
         if (audioUserConfirmed) form.append('audioUserConfirmationAt', confirmation.confirmedAt);
         const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\s+/).filter(Boolean).length));
         form.append('sceneWeights', JSON.stringify(sceneWeights));
