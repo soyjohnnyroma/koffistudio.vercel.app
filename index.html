@@ -267,7 +267,7 @@
           <input id="koffi-chatterbox-url" type="url" autocomplete="url" placeholder="https://....trycloudflare.com" style="width:100%;margin-top:6px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
           <label class="input-label" for="koffi-chatterbox-token" style="margin-top:10px;">Token privado de conexión</label>
           <input id="koffi-chatterbox-token" type="password" autocomplete="off" placeholder="Token mostrado por KOFFI 05" style="width:100%;margin-top:6px;padding:10px;background:#09090b;border:1px solid #27272a;border-radius:6px;color:#fff;">
-          <button class="btn-secondary" id="koffi-chatterbox-connect" type="button" style="margin-top:10px;" onclick="koffiChatterboxConnect()">🔌 GUARDAR Y PROBAR CONEXIÓN</button>
+          <button class="btn-secondary" id="koffi-chatterbox-connect" type="button" style="margin-top:10px;">🔌 GUARDAR Y PROBAR CONEXIÓN</button>
           <div id="koffi-chatterbox-status" class="console-out" style="height:auto;min-height:60px;white-space:pre-wrap;margin-top:10px;" aria-live="polite">Conecta el motor de KOFFI 05 para habilitar la generación.</div>
           <button class="btn-main" id="koffi-chatterbox-generate" type="button" style="margin-top:10px;" onclick="koffiChatterboxGenerate()" disabled>🎙️ GENERAR LOCUCIÓN CON CHATTERBOX</button>
           <div id="koffi-chatterbox-result" style="margin-top:12px;" aria-live="polite"></div>
@@ -4878,40 +4878,69 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       } catch (_) {}
     }
     window.koffiChatterboxConnect = async function () {
-      const { url, token } = connectionValues();
+      const { url: rawUrl, token } = connectionValues();
       const button = el('koffi-chatterbox-connect');
       const generate = el('koffi-chatterbox-generate');
-      if (!/^https:\/\//i.test(url) || !token) {
+      let url = '';
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'https:' || !parsed.hostname) throw new Error('La dirección debe comenzar por https://');
+        url = parsed.origin.replace(/\\/+$/, '');
+      } catch (error) {
         connected = false;
         if (generate) generate.disabled = true;
-        status('Introduce la URL HTTPS y el token que muestra KOFFI 05.');
+        status('No se pudo guardar: introduce una URL HTTPS válida de ngrok.\\n' + (error.message || 'Dirección no válida.'));
         return;
       }
-      if (button) button.disabled = true;
-      // Persistir la URL elegida antes de comprobar el servicio: si la red falla,
-      // al recargar se conserva la dirección nueva y no reaparece una anterior.
-      try { localStorage.setItem(URL_KEY, url); } catch (_) {}
-      status('Comprobando conexión con Chatterbox LATAM…');
+      if (!token) {
+        connected = false;
+        if (generate) generate.disabled = true;
+        status('No se pudo guardar: falta el token privado de KOFFI 05.');
+        return;
+      }
+      // Persistir URL y token ANTES de consultar la API. Un fallo de red no borra los datos.
+      try {
+        localStorage.setItem(URL_KEY, url);
+        localStorage.setItem(TOKEN_KEY, token);
+        if (localStorage.getItem(URL_KEY) !== url || localStorage.getItem(TOKEN_KEY) !== token) throw new Error('El navegador no confirmó ambos valores.');
+      } catch (storageError) {
+        connected = false;
+        if (generate) generate.disabled = true;
+        status('No se pudo guardar en este navegador: ' + (storageError.message || String(storageError)));
+        return;
+      }
+      connected = false;
+      if (generate) generate.disabled = true;
+      if (button) { button.disabled = true; button.textContent = '⏳ GUARDANDO Y COMPROBANDO…'; }
+      status('✓ URL y token guardados en este dispositivo.\\nComprobando conexión con Chatterbox LATAM…');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
       try {
         const response = await fetch(url + '/health', {
           method: 'GET',
           headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'ngrok-skip-browser-warning': 'true' },
-          cache: 'no-store'
+          cache: 'no-store',
+          signal: controller.signal
         });
-        const data = await response.json();
-        if (!response.ok || data.status !== 'ready' || !data.voice_reference_prepared) {
-          throw new Error(data.detail || 'El motor no está listo o la referencia vocal no está preparada.');
+        const body = await response.text();
+        let data;
+        try { data = JSON.parse(body); }
+        catch (_) { throw new Error('La dirección no devolvió el estado JSON de KOFFI 05. HTTP ' + response.status + '. Comprueba el túnel ngrok.');
         }
-        localStorage.setItem(URL_KEY, url);
-        localStorage.setItem(TOKEN_KEY, token);
+        if (!response.ok) throw new Error((data.detail || data.error || ('HTTP ' + response.status)) + '. URL y token quedaron guardados.');
+        if (data.status !== 'ready' || !data.voice_reference_prepared) throw new Error((data.detail || 'El motor no está listo o falta la referencia vocal.') + ' URL y token quedaron guardados.');
         connected = true;
         if (generate) generate.disabled = false;
-        status('✓ CHATTERBOX CONECTADO\nModelo: activo\nReferencia SEC-KOFFI: preparada\nGPU: ' + (data.gpu_available ? 'disponible' : 'no detectada') + '\nFrecuencia: ' + data.sample_rate + ' Hz\nSegmentación: R6.1 / 220 caracteres.');
+        status('✓ CONEXIÓN CORRECTA · CHATTERBOX LISTO\\n✓ URL guardada\\n✓ Token guardado\\nModelo: activo\\nReferencia SEC-KOFFI: preparada\\nGPU: ' + (data.gpu_available ? 'disponible' : 'no detectada') + '\\nFrecuencia: ' + data.sample_rate + ' Hz\\nSegmentación: R6.1 / 220 caracteres.');
       } catch (error) {
         connected = false;
         if (generate) generate.disabled = true;
-        status('No se pudo conectar con Chatterbox: ' + (error.message || String(error)) + '\nComprueba que KOFFI 05 siga activo y que la URL y el token sean los de esta sesión.');
-      } finally { if (button) button.disabled = false; }
+        const message = error.name === 'AbortError' ? 'La comprobación superó 15 segundos y se canceló.' : (error.message || String(error));
+        status('⚠️ DATOS GUARDADOS, PERO CONEXIÓN NO CONFIRMADA\\n' + message + '\\nLos dos campos se conservarán al recargar. Comprueba que KOFFI 05 y ngrok sigan activos.');
+      } finally {
+        clearTimeout(timeout);
+        if (button) { button.disabled = false; button.textContent = '🔌 GUARDAR Y PROBAR CONEXIÓN'; }
+      }
     };
     window.koffiChatterboxGenerate = async function () {
       const { url, token } = connectionValues();
@@ -4985,16 +5014,24 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
     };
     window.addEventListener('DOMContentLoaded', function () {
-      let savedUrl = localStorage.getItem(URL_KEY);
-      const savedToken = localStorage.getItem(TOKEN_KEY);
-      // Migrar el endpoint anterior de Cloudflare al dominio persistente de ngrok.
-      // El dominio ngrok está asignado a la cuenta y es el endpoint vigente de KOFFI 05.
-      if (!savedUrl || /\.trycloudflare\.com$/i.test(new URL(savedUrl).hostname)) {
+      let savedUrl = '';
+      let savedToken = '';
+      try {
+        savedUrl = localStorage.getItem(URL_KEY) || '';
+        savedToken = localStorage.getItem(TOKEN_KEY) || '';
+      } catch (error) {
+        status('⚠️ No se pudo leer el almacenamiento local: ' + (error.message || String(error)));
+      }
+      // Migración segura: evita analizar con URL() un valor antiguo o malformado.
+      if (!savedUrl || /trycloudflare\\.com$/i.test(savedUrl)) {
         savedUrl = 'https://kitten-reunion-schilling.ngrok-free.dev';
         try { localStorage.setItem(URL_KEY, savedUrl); } catch (_) {}
       }
       if (savedUrl && el('koffi-chatterbox-url')) el('koffi-chatterbox-url').value = savedUrl;
       if (savedToken && el('koffi-chatterbox-token')) el('koffi-chatterbox-token').value = savedToken;
+      const connectButton = el('koffi-chatterbox-connect');
+      if (connectButton) connectButton.addEventListener('click', window.koffiChatterboxConnect);
+      if (savedUrl || savedToken) status('Datos recuperados del almacenamiento local. Pulsa GUARDAR Y PROBAR CONEXIÓN para verificar el motor.');
       restoreAudio();
     });
   })();
