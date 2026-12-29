@@ -30,7 +30,7 @@ def _koffi_caption_chunks_r2(
     # Fragmentos breves: cada subtítulo cabe en una sola línea.
     units = [
         unit.strip()
-        for unit in re.split(r"(?<=[.!?…])\\s+|(?<=[,;:])\\s+", script.strip())
+        for unit in re.split(r"(?<=[.!?…])\s+|(?<=[,;:])\s+", script.strip())
         if unit.strip()
     ]
     chunks = []
