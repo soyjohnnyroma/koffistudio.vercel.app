@@ -4914,7 +4914,7 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         form.append('script', script);
         form.append('projectId', projectId);
         form.append('aspectRatio', '9:16');
-        const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\\s+/).filter(Boolean).length));
+        const sceneWeights = selected.map(({scene}) => Math.max(1, String(scene.fragmento || '').trim().split(/\s+/).filter(Boolean).length));
         form.append('sceneWeights', JSON.stringify(sceneWeights));
         form.append('brandText', 'ser estoico canal');
         for (let i=0;i<selected.length;i++) {
