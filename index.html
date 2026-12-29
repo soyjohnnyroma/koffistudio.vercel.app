@@ -5104,7 +5104,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           if (!record?.blob) throw new Error('Falta el archivo de imagen de la escena '+(Number(scene.order)||i+1)+'. No se sustituirá por otra imagen.');
           form.append('images', record.blob, 'escena-'+String(i+1).padStart(2,'0')+'.png');
         }
-        imageDb.close();
+        // imageDb es una conexión compartida por abrirKoffiImageDB(); no cerrarla aquí.
+        // El cierre prematuro impedía nuevas transacciones de IndexedDB en otras operaciones.
         say(audioVerified
           ? 'Correspondencia técnica del guion y la locución verificada. Enviando '+selected.length+' imágenes al renderizador… Mantén Kaggle activo.'
           : 'Confirmación del usuario registrada; correspondencia técnica no disponible. Enviando '+selected.length+' imágenes y el WAV original al renderizador… Mantén Kaggle activo.');
