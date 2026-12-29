@@ -3412,6 +3412,11 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             db.close();
             koffiImageDbPromise = null;
           };
+          // Si el navegador cierra la conexión por una actualización o por otra pestaña,
+          // invalidamos la promesa compartida para que la siguiente operación abra una nueva.
+          db.onclose = () => {
+            koffiImageDbPromise = null;
+          };
           resolve(db);
         };
         request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacén de imágenes.'));
@@ -5208,7 +5213,11 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           });
         }
       } catch (error) {
-        say('No se pudo completar el renderizado: '+(error.message||String(error)));
+        const detail = error && typeof error.message === 'string'
+          ? error.message
+          : (typeof error === 'string' ? error : JSON.stringify(error));
+        say('No se pudo completar el renderizado: ' + (detail || 'Error desconocido. Revisa la consola para el detalle técnico.'));
+        console.error('KOFFI RENDER: fallo completo de renderizado', error);
       } finally {
         if (button) { button.disabled=false; button.textContent='🎬 CREAR VIDEO MP4 AUTOMÁTICAMENTE'; }
       }
