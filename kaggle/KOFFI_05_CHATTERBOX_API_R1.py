@@ -214,6 +214,9 @@ async def chatterbox_render_video(
         raise HTTPException(status_code=401, detail="Credencial de KOFFI no válida.")
     if aspectRatio != "9:16":
         raise HTTPException(status_code=400, detail="R2 admite únicamente formato vertical 9:16.")
+    # Canonicalización idéntica a la del frontend antes de validar SHA-256.
+    import unicodedata
+    script = unicodedata.normalize("NFC", script.replace("\r\n", "\n").replace("\r", "\n")).strip()
     script_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
     if not scriptTextSha256 or not secrets.compare_digest(script_hash, scriptTextSha256):
         raise HTTPException(status_code=409, detail="La huella SHA-256 del guion no coincide con el texto recibido.")
