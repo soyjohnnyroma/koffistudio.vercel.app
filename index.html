@@ -3037,30 +3037,18 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         }
         if (coreActiveProjectId !== projectId) return;
 
-        // Vincular la locución Chatterbox guardada para esta misma producción.
-        // Se consulta el mismo IndexedDB que utiliza la pestaña 4 y el renderizador.
+        // Resolver la misma locución que reconoce la pestaña 4 y el renderizador.
+        // La función también migra de forma segura el único registro legado con ID genérico.
         let linkedVoice = null;
         let actualAudioSeconds = null;
         let voiceLinkNote = 'No se encontró una locución guardada para esta producción.';
-        let audioDb = null;
         try {
-          audioDb = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('koffi_studio_chatterbox_audio_v1', 1);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error || new Error('No se pudo abrir el almacenamiento de audio.'));
-          });
-          const rows = await new Promise((resolve, reject) => {
-            const tx = audioDb.transaction('audio', 'readonly');
-            const request = tx.objectStore('audio').getAll();
-            request.onsuccess = () => resolve(request.result || []);
-            request.onerror = () => reject(request.error || new Error('No se pudo leer la locución guardada.'));
-          });
-          const matches = rows
-            .filter(row => row && row.projectId === projectId && row.blob)
-            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-          linkedVoice = matches[0] || null;
+          if (typeof window.koffiResolveAudioForProject !== 'function') {
+            throw new Error('El recuperador de locución aún no está disponible.');
+          }
+          linkedVoice = await window.koffiResolveAudioForProject(projectId);
           if (linkedVoice) {
-            voiceLinkNote = 'Locución recuperada de esta producción.';
+            voiceLinkNote = 'Locución recuperada y asociada a esta producción.';
             const audioUrl = URL.createObjectURL(linkedVoice.blob);
             try {
               actualAudioSeconds = await new Promise(resolve => {
@@ -3076,8 +3064,6 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           }
         } catch (audioError) {
           voiceLinkNote = 'No se pudo comprobar la locución: ' + (audioError.message || String(audioError));
-        } finally {
-          if (audioDb) audioDb.close();
         }
         if (coreActiveProjectId !== projectId) return;
         const missing = planScenes.filter(scene => !scene.selectedVisual.availableInThisBrowser).length;
@@ -3112,6 +3098,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           missingVisualCount: missing,
           scenes: planScenes
         };
+        try { localStorage.setItem('koffi_montage_plan_v1::' + projectId, JSON.stringify(koffiMontagePlan)); }
+        catch (storageError) { console.warn('KOFFI: el plan se generó, pero no pudo guardarse localmente.', storageError); }
         // Resultado principal legible para la persona; el JSON queda como exportación técnica.
         const panel = document.createElement('div');
         panel.style.cssText = 'display:grid;gap:10px;color:#e4e4e7;';
@@ -4744,6 +4732,19 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     coreInitStep('restauración de producción', restaurarProyecto);
     // Recuperar la última pestaña sin alterar el estado de la producción.
     coreInitStep('restauración de pestaña', restaurarUltimaPestana);
+    // Al volver a abrir KOFFI, reconstruir la vista de montaje desde los blobs
+    // persistidos y regenerar el plan con la locución real, sin volver a generar recursos.
+    window.addEventListener('DOMContentLoaded', () => {
+      setTimeout(async () => {
+        try {
+          if (!coreActiveProjectId || typeof cargarVisualesSeleccionadosMontaje !== 'function') return;
+          await cargarVisualesSeleccionadosMontaje();
+          if (typeof generarPlanMontaje === 'function') await generarPlanMontaje();
+        } catch (error) {
+          console.warn('KOFFI: la restauración automática del montaje requiere revisión.', error);
+        }
+      }, 900);
+    });
     if (coreInitErrors.length) {
       console.warn('Koffi Core: inicialización parcial. Pasos con error:', coreInitErrors);
       estadoGuardado('⚠️ Inicialización parcial. Revisa el estado de producción y la consola.', true);
@@ -4772,13 +4773,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     function projectInfo() {
       let project = null;
       try {
-        if (window.KoffiCoreProjectStore && typeof window.KoffiCoreProjectStore.getActive === 'function') {
-          project = window.KoffiCoreProjectStore.getActive();
-        }
+        const store = window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' });
+        project = store?.getActive() || null;
       } catch (_) {}
       return {
         projectId: project?.projectId || 'koffi-personal-production',
-        scriptRevision: String(project?.revision || ('revision-' + Date.now()))
+        scriptRevision: String(project?.revision || 'revision-unknown')
       };
     }
     async function openAudioDB() {
@@ -4805,20 +4805,39 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         });
       } finally { db.close(); }
     }
-    async function latestAudio() {
+    async function latestAudioForProject(activeProjectId) {
       const db = await openAudioDB();
       try {
-        return await new Promise((resolve, reject) => {
+        const rows = await new Promise((resolve, reject) => {
           const tx = db.transaction(DB_STORE, 'readonly');
           const request = tx.objectStore(DB_STORE).getAll();
-          request.onsuccess = () => {
-            const activeProjectId = projectInfo().projectId;
-            const rows = (request.result || []).filter(row => row.projectId === activeProjectId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-            resolve(rows[0] || null);
-          };
+          request.onsuccess = () => resolve(request.result || []);
           request.onerror = () => reject(request.error || new Error('No se pudo recuperar el audio.'));
         });
+        const byDate = (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+        const exact = rows.filter(row => row && row.projectId === activeProjectId && row.blob).sort(byDate);
+        if (exact.length) return exact[0];
+
+        // Compatibilidad con audios creados por la versión anterior, que consultaba
+        // getActive() como método estático y los guardaba bajo el ID genérico.
+        const legacy = rows.filter(row => row && row.projectId === 'koffi-personal-production' && row.blob).sort(byDate);
+        if (legacy.length === 1 && activeProjectId && activeProjectId !== 'koffi-personal-production') {
+          const adopted = { ...legacy[0], legacyProjectId: legacy[0].projectId, projectId: activeProjectId, adoptedAt: new Date().toISOString() };
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(DB_STORE, 'readwrite');
+            tx.objectStore(DB_STORE).put(adopted);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error('No se pudo asociar la locución existente al proyecto.'));
+            tx.onabort = () => reject(tx.error || new Error('Se canceló la asociación de la locución.'));
+          });
+          return adopted;
+        }
+        return null;
       } finally { db.close(); }
+    }
+    window.koffiResolveAudioForProject = latestAudioForProject;
+    async function latestAudio() {
+      return await latestAudioForProject(projectInfo().projectId);
     }
     window.koffiRenderVideoDesdePestaña5 = async function () {
       const output = el('koffi-render-result');
