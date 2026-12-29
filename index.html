@@ -5165,6 +5165,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             scriptRevision: ids.scriptRevision,
             requestId,
             filename,
+            displayName: ids.projectTitle + ' · locución Chatterbox',
+            source: 'chatterbox-generation',
             createdAt: new Date().toISOString(),
             mimeType: blob.type || 'audio/wav'
           });
