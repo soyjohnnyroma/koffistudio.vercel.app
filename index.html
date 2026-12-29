@@ -4985,8 +4985,14 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       }
     };
     window.addEventListener('DOMContentLoaded', function () {
-      const savedUrl = localStorage.getItem(URL_KEY);
+      let savedUrl = localStorage.getItem(URL_KEY);
       const savedToken = localStorage.getItem(TOKEN_KEY);
+      // Migrar el endpoint anterior de Cloudflare al dominio persistente de ngrok.
+      // El dominio ngrok está asignado a la cuenta y es el endpoint vigente de KOFFI 05.
+      if (!savedUrl || /\.trycloudflare\.com$/i.test(new URL(savedUrl).hostname)) {
+        savedUrl = 'https://kitten-reunion-schilling.ngrok-free.dev';
+        try { localStorage.setItem(URL_KEY, savedUrl); } catch (_) {}
+      }
       if (savedUrl && el('koffi-chatterbox-url')) el('koffi-chatterbox-url').value = savedUrl;
       if (savedToken && el('koffi-chatterbox-token')) el('koffi-chatterbox-token').value = savedToken;
       restoreAudio();
