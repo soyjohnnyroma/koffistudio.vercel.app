@@ -28,7 +28,7 @@ def _koffi_caption_chunks_r2(script: str, max_words: int = 5):
     # Conserva pausas escritas y divide frases largas en unidades cortas equilibradas.
     units = [
         unit.strip()
-        for unit in re.split(r"(?<=[.!?…])\\s+|(?<=[,;:])\\s+", script.strip())
+        for unit in re.split(r"(?<=[.!?…])\s+|(?<=[,;:])\s+", script.strip())
         if unit.strip()
     ]
     chunks = []
@@ -170,7 +170,7 @@ async def _koffi_render_video_r2(
 
         concat_file = work / "concat.txt"
         concat_file.write_text(
-            "".join("file '" + str(path).replace("'", "'\\''") + "'\\n" for path in segments),
+            "".join("file '" + str(path).replace("'", "'\\''") + "'\n" for path in segments),
             encoding="utf-8"
         )
         silent_video = work / "joined.mp4"
@@ -189,9 +189,9 @@ async def _koffi_render_video_r2(
         for chunk in chunks:
             syllables = sum(
                 max(1, len(re.findall(r"[aeiouáéíóúü]+", word.lower())))
-                for word in re.findall(r"[\\wáéíóúüñ]+", chunk.lower())
+                for word in re.findall(r"[\wáéíóúüñ]+", chunk.lower())
             )
-            caption_weights.append(max(1.0, float(syllables) + 0.7)
+            caption_weights.append(max(1.0, float(syllables) + 0.7))
         total_caption_weight = sum(caption_weights)
         cursor = 0.0
         srt_lines = []
@@ -243,7 +243,7 @@ async def _koffi_render_video_r2(
             [ffmpeg, "-hide_banner", "-filters"],
             capture_output=True, text=True, timeout=20
         )
-        if not re.search(r"\\bsubtitles\\b", filters.stdout + filters.stderr):
+        if not re.search(r"\bsubtitles\b", filters.stdout + filters.stderr):
             raise HTTPException(status_code=503, detail="FFmpeg no incluye el filtro subtitles/libass; se detiene para no entregar un MP4 sin subtítulos.")
 
         force_style = (
