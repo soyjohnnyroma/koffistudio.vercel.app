@@ -3136,14 +3136,15 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         summaryText.textContent = planScenes.length + ' escenas · duración estimada del guion: ' + Math.floor(totalSeconds / 60) + ' min ' + (totalSeconds % 60) + ' s. Este plan organiza los recursos para el renderizado automático.';
         const audioNote = document.createElement('p');
         audioNote.style.cssText = 'font-size:11px;line-height:1.5;color:#fbbf24;margin-top:7px;';
+        const voiceRevisionVerified = linkedVoice?.revisionRecoveryDiagnostic?.startsWith('Coincidencia exacta del texto') === true;
         audioNote.textContent = linkedVoice
           ? '✓ Locución vinculada: ' + (linkedVoice.displayName || linkedVoice.filename || 'audio WAV recuperado')
             + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · duración no disponible.')
-            + ' Huella SHA-256 verificada.'
-            + (linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
-              ? (String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.sourceRevision)
-                ? ' Revisión del guion coincidente.' : ' ⚠️ El audio pertenece a otra revisión del guion.')
-              : ' Revisión de guion no registrada; no se puede certificar su correspondencia.')
+            + ' Huella SHA-256 del archivo verificada.'
+            + (voiceRevisionVerified
+              ? ' ✓ Correspondencia exacta con el guion actual: verificada.'
+              : ' ⚠️ No se pudo verificar la correspondencia con el guion actual. Esto no demuestra que el audio pertenezca a otra revisión.')
+            + (linkedVoice.revisionRecoveryDiagnostic ? ' Diagnóstico: ' + linkedVoice.revisionRecoveryDiagnostic : '')
             + ' Los tiempos individuales por escena siguen siendo estimaciones.'
           : '⚠️ Locución no vinculada: ' + voiceLinkNote + ' Los tiempos son estimaciones por texto.';
         intro.append(heading, summaryText, audioNote);
@@ -4910,32 +4911,40 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       return await latestAudioForProject(projectInfo().projectId);
     }
     async function recuperarRevisionAudioSiElTextoCoincide(row, scriptText, ids) {
-      // Recuperación estricta: nunca basta con el nombre, la duración o la huella del WAV.
-      // Se exige origen Chatterbox y una huella del TEXTO que coincida exactamente.
-      if (!row?.blob || row.source !== 'chatterbox-generation' || !scriptText || !ids?.scriptRevision) return row;
+      const diagnostic = (message) => ({ ...row, revisionRecoveryDiagnostic: message });
+      // Nunca se certifica una locución por nombre, duración o hash del archivo solamente.
+      if (!row?.blob) return diagnostic('No se encontró el archivo WAV en el registro.');
+      if (row.source !== 'chatterbox-generation') return diagnostic('El origen del audio no está acreditado como generación integrada de Chatterbox.');
+      if (!scriptText || !ids?.scriptRevision || ids.scriptRevision === 'source-revision-unknown') {
+        return diagnostic('Falta el texto actual o la revisión del guion para hacer la comparación.');
+      }
       const currentHash = await sha256Text(scriptText);
       let recordedTextHash = row.scriptTextSha256 || null;
       let recordedRevision = row.scriptRevision || null;
       let recoverySource = 'audio-record';
 
-      // Compatibilidad con el esquema anterior: el checkpoint de voz conserva el requestId,
-      // la revisión y el hash del guion registrados cuando Chatterbox generó este WAV.
-      // Solo se acepta si el requestId identifica exactamente este mismo registro.
+      // Compatibilidad con el esquema anterior: solo se usa el checkpoint si identifica
+      // exactamente la misma solicitud que produjo este WAV.
       if (!recordedTextHash || !recordedRevision || row.scriptRevisionKind !== 'source-revision-v1') {
         const checkpoint = ids.voiceCheckpoint || null;
         const audioRequestId = String(row.requestId || row.id || '');
         const checkpointRequestId = String(checkpoint?.requestId || '');
-        if (checkpoint?.source !== 'chatterbox-generation' ||
-            !audioRequestId || audioRequestId !== checkpointRequestId ||
-            !checkpoint.scriptTextSha256 || !checkpoint.scriptRevision) return row;
+        if (!checkpoint) return diagnostic('El registro antiguo no conserva el checkpoint original de Chatterbox.');
+        if (checkpoint.source !== 'chatterbox-generation') return diagnostic('El checkpoint guardado no identifica una generación de Chatterbox.');
+        if (!audioRequestId || audioRequestId !== checkpointRequestId) return diagnostic('El identificador de solicitud del WAV no coincide con el checkpoint de voz.');
+        if (!checkpoint.scriptTextSha256 || !checkpoint.scriptRevision) return diagnostic('El checkpoint original no conserva la huella del texto y la revisión del guion.');
         recordedTextHash = String(checkpoint.scriptTextSha256);
         recordedRevision = String(checkpoint.scriptRevision);
         recoverySource = 'core-voice-checkpoint';
       }
-      if (recordedTextHash !== currentHash) return row;
+      if (recordedTextHash !== currentHash) {
+        return diagnostic('La huella del guion actual no coincide con la registrada al generar esta locución. No se ha modificado el audio.');
+      }
       if (String(recordedRevision) === String(ids.scriptRevision) &&
           row.scriptRevisionKind === 'source-revision-v1' &&
-          row.scriptTextSha256 === currentHash) return row;
+          row.scriptTextSha256 === currentHash) {
+        return { ...row, revisionRecoveryDiagnostic: 'Coincidencia exacta del texto y de la revisión: verificada.' };
+      }
 
       const recovered = {
         ...row,
@@ -4946,7 +4955,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         revisionRecoveredBy: recoverySource === 'core-voice-checkpoint'
           ? 'exact-script-text-match-via-core-voice-checkpoint-v1'
           : 'exact-script-text-match-v1',
-        revisionRecoveredAt: new Date().toISOString()
+        revisionRecoveredAt: new Date().toISOString(),
+        revisionRecoveryDiagnostic: 'Coincidencia exacta del texto del guion: verificada; revisión recuperada de forma segura.'
       };
       await writeAudioRecord(recovered);
       console.info('KOFFI: locución integrada recuperada mediante coincidencia exacta del texto del guion.');
@@ -5178,7 +5188,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
           + '\nOrigen: ' + sourceLabel
           + '\nHuella SHA-256 del archivo: verificada'
           + '\n' + revisionNote
-          + '\nCorrespondencia exacta con el guion actual: ' + (textIsIdentical ? 'verificada' : 'no verificada'));
+          + '\nCorrespondencia exacta con el guion actual: ' + (voiceVerified ? 'verificada' : 'no verificada')
+          + (row.revisionRecoveryDiagnostic ? '\nDiagnóstico: ' + row.revisionRecoveryDiagnostic : ''));
         if (typeof coreActualizarEtapa === 'function') {
           coreActualizarEtapa('voice', voiceVerified ? 'completed' : 'needs_review', {
             source: row.source || 'persisted-audio',
