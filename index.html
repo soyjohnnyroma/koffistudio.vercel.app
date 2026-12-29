@@ -3086,9 +3086,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             filename: linkedVoice.filename || 'Locución Chatterbox WAV',
             requestId: linkedVoice.requestId || linkedVoice.id || null,
             scriptRevision: linkedVoice.scriptRevision || null,
-            currentScriptRevision: String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision || 'revision-unknown'),
+            currentScriptRevision: String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.sourceRevision || 'source-revision-unknown'),
             revisionMatch: linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
-              ? String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision)
+              ? String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.sourceRevision)
               : null,
             sha256: linkedVoice.sha256 || null,
             identityStatus: linkedVoice.identityStatus || 'unverified',
@@ -4898,6 +4898,28 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     async function latestAudio() {
       return await latestAudioForProject(projectInfo().projectId);
     }
+    async function recuperarRevisionAudioSiElTextoCoincide(row, scriptText, ids) {
+      // Compatibilidad segura con locuciones creadas por versiones que guardaban
+      // el contador general del proyecto en lugar de la revisión real del guion.
+      // Solo se corrige el dato si el WAV es integrado y el texto coincide byte por byte.
+      if (!row?.blob || row.source !== 'chatterbox-generation' ||
+          row.scriptRevisionKind !== 'source-revision-v1' ||
+          !row.scriptTextSha256 || !scriptText || !ids?.scriptRevision) return row;
+      const currentHash = await sha256Text(scriptText);
+      if (row.scriptTextSha256 !== currentHash ||
+          String(row.scriptRevision) === String(ids.scriptRevision)) return row;
+      const recovered = {
+        ...row,
+        legacyRecordedScriptRevision: row.scriptRevision,
+        scriptRevision: ids.scriptRevision,
+        scriptRevisionKind: 'source-revision-v1',
+        revisionRecoveredBy: 'exact-script-text-match-v1',
+        revisionRecoveredAt: new Date().toISOString()
+      };
+      await writeAudioRecord(recovered);
+      console.info('KOFFI: locución integrada recuperada; el texto coincide exactamente con el guion actual.');
+      return recovered;
+    }
     window.koffiRenderVideoDesdePestaña5 = async function () {
       const output = el('koffi-render-result');
       const button = el('koffi-render-video');
@@ -4917,9 +4939,10 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       if (!selected.length) { say('No hay imágenes elegidas. Selecciona las imágenes de las escenas en la pestaña 3.'); return; }
       if (button) { button.disabled = true; button.textContent = '⏳ PREPARANDO ARCHIVOS…'; }
       try {
-        const audioRow = await latestAudio();
+        let audioRow = await latestAudio();
         if (!audioRow?.blob) throw new Error('No se encontró una locución guardada para esta producción.');
         const currentScriptHash = await sha256Text(script);
+        audioRow = await recuperarRevisionAudioSiElTextoCoincide(audioRow, script, ids);
         const audioVerified = audioRow.source === 'chatterbox-generation' &&
           audioRow.scriptRevisionKind === 'source-revision-v1' &&
           String(audioRow.scriptRevision) === String(ids.scriptRevision) &&
@@ -5098,11 +5121,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
     }
     async function restoreAudio() {
       try {
-        const row = await latestAudio();
+        let row = await latestAudio();
         if (!row?.blob) return;
         const ids = projectInfo();
         const scriptText = String(el('script-console')?.value || '').trim();
         const currentScriptHash = scriptText ? await sha256Text(scriptText) : null;
+        if (scriptText) row = await recuperarRevisionAudioSiElTextoCoincide(row, scriptText, ids);
         const sourceIsIntegrated = row.source === 'chatterbox-generation';
         const revisionIsTraceable = row.scriptRevisionKind === 'source-revision-v1' &&
           row.scriptRevision && String(row.scriptRevision) === String(ids.scriptRevision);
