@@ -4888,6 +4888,9 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
         return;
       }
       if (button) button.disabled = true;
+      // Persistir la URL elegida antes de comprobar el servicio: si la red falla,
+      // al recargar se conserva la dirección nueva y no reaparece una anterior.
+      try { localStorage.setItem(URL_KEY, url); } catch (_) {}
       status('Comprobando conexión con Chatterbox LATAM…');
       try {
         const response = await fetch(url + '/health', {
