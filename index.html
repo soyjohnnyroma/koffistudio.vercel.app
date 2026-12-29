@@ -3086,6 +3086,12 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             filename: linkedVoice.filename || 'Locución Chatterbox WAV',
             requestId: linkedVoice.requestId || linkedVoice.id || null,
             scriptRevision: linkedVoice.scriptRevision || null,
+            currentScriptRevision: String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision || 'revision-unknown'),
+            revisionMatch: linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
+              ? String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision)
+              : null,
+            sha256: linkedVoice.sha256 || null,
+            identityStatus: linkedVoice.identityStatus || 'unverified',
             createdAt: linkedVoice.createdAt || null,
             mimeType: linkedVoice.mimeType || linkedVoice.blob.type || 'audio/wav',
             actualDurationSeconds: actualAudioSeconds
@@ -3126,7 +3132,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
             + (actualAudioSeconds != null ? ' · duración real: ' + Math.floor(actualAudioSeconds / 60) + ' min ' + Math.round(actualAudioSeconds % 60) + ' s.' : ' · duración no disponible.')
             + ' Huella SHA-256 verificada.'
             + (linkedVoice.scriptRevision && linkedVoice.scriptRevision !== 'revision-unknown'
-              ? (String(linkedVoice.scriptRevision) === String(projectInfo().scriptRevision) ? ' Revisión del guion coincidente.' : ' ⚠️ El audio pertenece a otra revisión del guion.')
+              ? (String(linkedVoice.scriptRevision) === String(window.KoffiCoreProjectStore?.createStore(window.localStorage, { key: 'koffi_core_projects_v1' })?.getActive()?.revision)
+                ? ' Revisión del guion coincidente.' : ' ⚠️ El audio pertenece a otra revisión del guion.')
               : ' Revisión de guion no registrada; no se puede certificar su correspondencia.')
             + ' Los tiempos individuales por escena siguen siendo estimaciones.'
           : '⚠️ Locución no vinculada: ' + voiceLinkNote + ' Los tiempos son estimaciones por texto.';
@@ -5010,7 +5017,8 @@ Devuelve ÚNICAMENTE un array JSON con EXACTAMENTE ${faltan.length} objetos nuev
       const file = input?.files?.[0];
       const say = message => { if (note) note.textContent = message; };
       if (!file) { say('Selecciona primero un archivo de audio.'); return; }
-      if (!file.name.toLowerCase().endsWith('.wav') && file.type && !file.type.toLowerCase().includes('wav')) {
+      const isWav = /\\.wav$/i.test(file.name) || /audio\\/(wav|x-wav)/i.test(file.type || '');
+      if (!isWav) {
         say('Formato no admitido: selecciona un archivo WAV.');
         return;
       }
