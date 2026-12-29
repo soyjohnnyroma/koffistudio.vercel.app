@@ -63,10 +63,14 @@ async def _koffi_render_video_r2(
     sceneWeights: str = Form("[]"),
     brandText: str = Form("ser estoico canal"),
     scriptRevision: str = Form(...),
-    audioScriptRevision: str = Form(...),
+    audioScriptRevision: str = Form(""),
     scriptTextSha256: str = Form(...),
-    audioScriptTextSha256: str = Form(...),
+    audioScriptTextSha256: str = Form(""),
     audioSource: str = Form(...),
+    audioCorrespondenceStatus: str = Form(""),
+    audioUserConfirmationAt: str = Form(""),
+    audioSha256: str = Form(""),
+    audioConfirmationAudioSha256: str = Form(""),
     authorization: Optional[str] = Header(default=None),
 ):
     expected = "Bearer " + KOFFI_CHATTERBOX_TOKEN
@@ -79,16 +83,26 @@ async def _koffi_render_video_r2(
         raise HTTPException(status_code=400, detail="La marca debe ser exactamente «ser estoico canal».")
     if audioSource != "chatterbox-generation":
         raise HTTPException(status_code=409, detail="El audio no fue generado desde KOFFI Studio.")
-    if not scriptRevision or scriptRevision != audioScriptRevision:
-        raise HTTPException(status_code=409, detail="La revisión de la locución no coincide con la revisión actual del guion.")
-
     expected_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
     if not re.fullmatch(r"[0-9a-f]{64}", scriptTextSha256 or ""):
         raise HTTPException(status_code=400, detail="La huella del guion no tiene un formato válido.")
     if not secrets.compare_digest(expected_hash, scriptTextSha256):
         raise HTTPException(status_code=409, detail="La huella del texto recibido no coincide con el guion enviado.")
-    if not audioScriptTextSha256 or not secrets.compare_digest(scriptTextSha256, audioScriptTextSha256):
-        raise HTTPException(status_code=409, detail="El WAV no corresponde al texto exacto de la revisión actual.")
+
+    # Contrato compartido con index.html: aceptar verificación técnica automática
+    # o confirmación explícita ya registrada por KOFFI para este WAV concreto.
+    if audioCorrespondenceStatus == "technically-verified":
+        if (not scriptRevision or scriptRevision != audioScriptRevision
+                or not audioScriptTextSha256
+                or not secrets.compare_digest(scriptTextSha256, audioScriptTextSha256)):
+            raise HTTPException(status_code=409, detail="La verificación técnica de la locución no es válida.")
+    elif audioCorrespondenceStatus == "user-confirmed-not-technically-verified":
+        if (not audioUserConfirmationAt
+                or not re.fullmatch(r"[0-9a-f]{64}", audioSha256 or "")
+                or not secrets.compare_digest(audioSha256, audioConfirmationAudioSha256 or "")):
+            raise HTTPException(status_code=409, detail="La confirmación registrada no corresponde al WAV enviado.")
+    else:
+        raise HTTPException(status_code=409, detail="Falta una correspondencia válida entre el guion y la locución.")
 
     if not 1 <= len(images) <= 18:
         raise HTTPException(status_code=400, detail="Selecciona entre 1 y 18 imágenes.")
